@@ -27,7 +27,8 @@ fn without_work(lines: Vec<&str>) -> Vec<&str> {
             || line.starts_with("  ") && start.starts_with(['\u{2192}', '\u{2190}', '\u{2731}', '\u{2699}']);
         // Under its last line opencode writes which model answered and how long it took.
         if start.starts_with('\u{25a3}') {
-            at += usize::from(lines.get(at).is_some_and(|it| it.contains(" \u{b7} ") && it.ends_with('s')));
+            let footer = |it: &&str| it.split_whitespace().count() == 1 || it.contains(" \u{b7} ") && it.ends_with('s');
+            at += usize::from(lines.get(at).is_some_and(footer));
         }
         // Others write the tool and under it, set in, what came out.
         let under = lines[at..].iter().take_while(|it| it.starts_with(' ') || output(it)).count();
@@ -46,6 +47,10 @@ pub fn tidy(screen: &str, said: &str) -> String {
     // The sides of a box say nothing.
     let mut lines: Vec<&str> =
         screen.lines().map(|it| it.trim_end_matches([' ', '\u{2502}', '\u{2551}']).trim_start_matches(['\u{2502}', '\u{2551}'])).collect();
+    // opencode closes its box to type in with a half bar. What stands under it is about the program.
+    if let Some(end) = lines.iter().rposition(|it| it.trim_start().starts_with('\u{2579}')) {
+        lines.truncate(end);
+    }
     let border = |line: &str| rule(line) && line.trim().starts_with(|it: char| !('\u{2800}'..='\u{28ff}').contains(&it));
     let rules: Vec<usize> = (0..lines.len()).filter(|&at| border(lines[at])).collect();
     // The box to type in is between the last two borders, close to the bottom.
@@ -103,7 +108,8 @@ pub fn tidy(screen: &str, said: &str) -> String {
 }
 
 /// What only a dialog says. A message typed into one would answer it, so when in doubt it is taken for one.
-const DIALOG: [&str; 13] = [
+const DIALOG: [&str; 14] = [
+    "esc dismiss",
     "permission required",
     "(y/n)",
     "[y/n]",
@@ -126,11 +132,16 @@ fn dialog(screen: &str) -> bool {
 
 /// Whether the screen seems to wait for a key and not for a message.
 pub fn asks(screen: &str) -> bool {
-    let choice = |line: &str| {
-        let line = line.trim_start_matches(|it: char| !it.is_alphanumeric() && it != '(' && it != '[');
-        line.starts_with("1.") || line.starts_with("1)")
+    let numbered = |line: &str| {
+        let after = line.trim_start_matches(|it: char| it.is_ascii_digit());
+        after.len() < line.len() && (after.starts_with(". ") || after.starts_with(") "))
     };
-    screen.lines().any(choice) || dialog(screen)
+    let bare = |line: &str| line.trim_matches(|it: char| it.is_whitespace() || ('\u{2500}'..='\u{259f}').contains(&it)).to_owned();
+    let chosen =
+        |line: &str| bare(line).strip_prefix(['\u{276f}', '\u{203a}', '>', '\u{25b6}', '\u{25cf}']).is_some_and(|it| numbered(it.trim_start()));
+    // A menu that marks nothing waits at the very end. A list in an answer has more under it.
+    let last = screen.lines().rev().take(3).any(|it| numbered(&bare(it)));
+    screen.lines().any(chosen) || last || dialog(screen)
 }
 
 /// Whether an agent says that nobody is logged in.
@@ -199,6 +210,15 @@ mod tests {
         let asking =
             "  \u{2503}  Permission required\n  \u{2503}  $ rm pear\n  \u{2503}  Allow once   enter confirm\n more\n 1\n 2\n 3\n 4\n 5\n 6\n 7\n 8";
         assert!(tidy(asking, "").contains("rm pear"));
+    }
+
+    #[test]
+    fn opencode_as_it_draws_leaves_only_its_answer() {
+        let working = "  \u{2503}  Run it\n     + Thought: 1s\n  \u{2503}  1.1M a\n     \u{25a3}  Build \u{b7} Model 1214\n     Free\n  \u{2503}\n  \u{2503}  Buil \u{b7}Model\n  \u{2579}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\u{2580}\n   /tmp/.   22.2K commands\n   x\n   y\n   z\n   a\n   b\n   c\n   d\n   e";
+        assert_eq!(tidy(working, "Run it"), "");
+        assert!(!asks(working));
+        let done = working.replace("     \u{25a3}", "     It printed two lines.\n     \u{25a3}");
+        assert_eq!(tidy(&done, "Run it"), "It printed two lines.");
     }
 
     #[test]
