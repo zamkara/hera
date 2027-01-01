@@ -12,17 +12,32 @@ Hera runs on your own computer as a background service. It connects out to Teleg
 curl -fsSL https://raw.githubusercontent.com/zamkara/hera/main/install.sh | sh
 ```
 
-The script downloads the [latest release](https://github.com/zamkara/hera/releases/latest), checks it against its checksum and puts it in `~/.local/bin`. It creates `~/Projects`, offers to install [Claude Code](https://code.claude.com/docs) and [herdr](https://herdr.dev) with their official installers if they are missing, walks you through creating the bot, and starts the service. Read [`install.sh`](install.sh) first if you like.
+The script downloads the [latest release](https://github.com/zamkara/hera/releases/latest), checks it against its checksum and puts it in `~/.local/bin`. It creates `~/Projects`, offers to install [Claude Code](https://code.claude.com/docs) with its official installer if it is missing, walks you through creating the bot, and starts the service. Read [`install.sh`](install.sh) first if you like.
 
-You need Linux (x86_64 or aarch64) with systemd, and a Telegram account.
+You need Linux (x86_64 or aarch64) with systemd, and a Telegram account. Nothing else: Hera runs the agents itself.
 
 Run the same command again to update. From source: `cargo install --git https://github.com/zamkara/hera`, then `hera setup`.
 
-## Two ways to an agent
+## Any agent
 
-**Claude Code** is spoken to directly: you get its answers as formatted text, Allow and Deny buttons for permissions, and its questions as buttons.
+Hera is the terminal: it starts your agent, draws its screen and sends it to you, and types what you write. Nothing else has to be installed.
 
-**Any other agent** that [herdr](https://herdr.dev) knows (codex, opencode, agy, gemini, cursor, copilot and more), including agents started by an orchestrator in herdr, is reached through its terminal: Hera sends your text to it, shows its screen when it stops or waits, and gives you keys to answer with. It is the screen, not the conversation.
+- **codex, opencode, agy, gemini, copilot, cursor-agent, qwen, amp, aider, goose, crush and more** run in Hera's own terminals. You get the screen when it comes to rest, with buttons for keys.
+- **Claude Code** is also spoken to directly with `/new` and `/resume`: answers as formatted text, Allow and Deny buttons for permissions, and its questions as buttons.
+
+## Agents that work together
+
+Like panes in a terminal multiplexer, an agent in one topic can reach an agent in another. It runs these itself, so tell it to run `hera help`:
+
+```
+hera agents                the other agents: number, name, state
+hera read <number>         what that agent shows or said last
+hera send <number> <text>
+```
+
+The first time one agent reaches for another, you are asked with buttons. The permission lasts until Hera restarts. A message that arrives at a terminal agent is typed into it, so it can also answer a question that stands on its screen. Every message is shown in the receiving topic, and after 20 of them the agents wait until you write again.
+
+Nothing shows up on your desktop: the terminals live inside Hera, and every project is a folder in `~/Projects`.
 
 ## Commands
 
@@ -31,25 +46,26 @@ Run the same command again to update. From source: `cargo install --git https://
 | `/new my-app` | new Claude session in `~/Projects/my-app` |
 | `/new` | pick the folder |
 | `/resume` | take up an earlier Claude session |
-| `/agents` | pick an agent that is running in herdr |
-| `/agent codex my-app` | start an agent in a new herdr workspace |
+| `/agent` | pick an agent and a folder |
+| `/agent codex my-app` | start it at once; what follows is given to the agent |
 | `/screen` | see the screen of the agent |
+| `/up` | what stood above it |
 | `/key esc` | press keys, such as `esc`, `enter`, `ctrl+c` |
-| `/close` | close an agent that Hera started |
 | `/list` | sessions, also those open in a terminal |
-| `/stop` | stop a Claude session, or detach an agent from the topic |
+| `/stop` | stop what runs in this topic |
 
-You can also create a topic yourself, write a message and pick its folder. Claude sessions take text and pictures, agents in herdr take text.
+You can also create a topic yourself, write a message and pick its folder for Claude. Claude sessions take text and pictures, other agents take text.
 
 ## What is guarded
 
 - Only one account is answered. Others get nothing.
-- Sessions that Hera opens are inside `~/Projects`. `/agents` shows every agent in herdr, wherever it is.
+- Agents are started inside `~/Projects`, and only the agents Hera knows by name.
+- A terminal agent asks for permission in its own way, on its screen. Your text and keys go straight to it.
 - Claude asks for permission with buttons, showing the whole input. No answer in 30 minutes means denied. What your Claude Code settings already allow is not asked again.
-- Keys for a herdr agent only work while it still waits for the same thing.
+- The buttons under a screen only work while the screen is still the same.
 - A session that is still open in a terminal is left alone.
 - The token is in `~/.config/hera/settings.json`, readable by your account only.
-- At most four Claude sessions work at once. One that is quiet for 30 minutes is put to sleep and wakes when you write.
+- At most eight terminal agents and four Claude sessions work at once. Terminal agents end when the service restarts, also on update. One that is quiet for 30 minutes is put to sleep and wakes when you write.
 
 ## Logs and removal
 
@@ -63,7 +79,7 @@ rm -r ~/.config/hera ~/.local/share/hera
 
 ## Development
 
-`cargo test` uses a pretended Telegram, Claude and herdr. `cargo test -- --ignored the_real` checks the link to the real Claude Code without using a model.
+`cargo test` uses a pretended Telegram, Claude and agent. `cargo test -- --ignored the_real` checks the link to the real Claude Code without using a model.
 
 Permissions are answered the way the official Agent SDK does it (`--permission-prompt-tool stdio`). This was recorded from SDK 0.3.358 and Claude Code 2.1.358 and is not in their documentation. Should it change, permissions go unanswered and nothing runs.
 

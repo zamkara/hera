@@ -2,10 +2,11 @@
 pub mod claude;
 pub mod files;
 pub mod hera;
-pub mod herdr;
+pub mod link;
 pub mod places;
 pub mod setup;
 pub mod telegram;
+pub mod terminal;
 pub mod words;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
