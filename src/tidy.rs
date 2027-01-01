@@ -12,6 +12,34 @@ const PROMPT: usize = 7;
 /// From this length on a line was broken because the next word did not fit.
 const FULL: usize = 40;
 
+/// What an agent did on the way: its thoughts, the tools it used and what they printed. Only what it says is for a chat.
+fn without_work(lines: Vec<&str>) -> Vec<&str> {
+    let output = |line: &&str| line.trim_start().starts_with(['\u{2514}', '\u{23bf}']);
+    let mut said = Vec::new();
+    let mut at = 0;
+    while let Some(&line) = lines.get(at) {
+        at += 1;
+        let start = line.trim_start();
+        // opencode puts what a tool did beside a heavy bar, or behind an arrow.
+        let aside = start.starts_with('\u{2503}')
+            || start.starts_with("+ Thought")
+            || start.starts_with("Thought:")
+            || line.starts_with("  ") && start.starts_with(['\u{2192}', '\u{2190}', '\u{2731}', '\u{2699}']);
+        // Under its last line opencode writes which model answered and how long it took.
+        if start.starts_with('\u{25a3}') {
+            at += usize::from(lines.get(at).is_some_and(|it| it.contains(" \u{b7} ") && it.ends_with('s')));
+        }
+        // Others write the tool and under it, set in, what came out.
+        let under = lines[at..].iter().take_while(|it| it.starts_with(' ') || output(it)).count();
+        if line.starts_with(['\u{2022}', '\u{25cf}']) && lines[at..at + under].iter().any(output) {
+            at += under;
+        } else if !aside {
+            said.push(line);
+        }
+    }
+    said
+}
+
 /// What the agent had to say, as a message: without borders, the input box and what stands under it, the echo of what
 /// was asked and how long it took, and with the lines of a paragraph joined again.
 pub fn tidy(screen: &str, said: &str) -> String {
@@ -48,6 +76,10 @@ pub fn tidy(screen: &str, said: &str) -> String {
         let more = lines.iter().take_while(|it| !it.trim().is_empty() && said.contains(&words(it))).count();
         lines.drain(..more);
     }
+    // A question may stand where the work is shown.
+    if !dialog(screen) {
+        lines = without_work(lines);
+    }
     let took = |line: &str| line.trim_start_matches(|it: char| !it.is_alphanumeric()).starts_with("Worked for ");
     let mut all: Vec<String> = Vec::new();
     // Where the last line ended on the screen, as long as it can go on.
@@ -71,7 +103,8 @@ pub fn tidy(screen: &str, said: &str) -> String {
 }
 
 /// What only a dialog says. A message typed into one would answer it, so when in doubt it is taken for one.
-const DIALOG: [&str; 12] = [
+const DIALOG: [&str; 13] = [
+    "permission required",
     "(y/n)",
     "[y/n]",
     "press enter",
@@ -86,14 +119,18 @@ const DIALOG: [&str; 12] = [
     "esc to cancel",
 ];
 
+fn dialog(screen: &str) -> bool {
+    let low = screen.to_lowercase();
+    DIALOG.iter().any(|it| low.contains(it))
+}
+
 /// Whether the screen seems to wait for a key and not for a message.
 pub fn asks(screen: &str) -> bool {
     let choice = |line: &str| {
         let line = line.trim_start_matches(|it: char| !it.is_alphanumeric() && it != '(' && it != '[');
         line.starts_with("1.") || line.starts_with("1)")
     };
-    let low = screen.to_lowercase();
-    screen.lines().any(choice) || DIALOG.iter().any(|it| low.contains(it))
+    screen.lines().any(choice) || dialog(screen)
 }
 
 /// Whether an agent says that nobody is logged in.
@@ -151,6 +188,17 @@ mod tests {
         assert_eq!(tidy(barred, "hi"), "mango");
         assert_eq!(tidy("\u{2502} Trust?  \u{2502}", ""), "Trust?");
         assert_eq!(tidy("just text", ""), "just text");
+    }
+
+    #[test]
+    fn the_work_on_the_way_is_left_out() {
+        let opencode = "  \u{2503}  pull it\n   + Thought: 1.4s\n  \u{2503}  $ git pull\n  \u{2503}  Click to expand\n   \u{2192} Read docs\n   Pulled, nothing changed.\n     \u{25a3}  Build \u{b7} a model\n   Free \u{b7} 42.9s\n  \u{2503}\n  \u{2503}  model";
+        assert_eq!(tidy(opencode, "pull it"), "Pulled, nothing changed.");
+        let codex = "\u{203a} pull it\n\u{2022} Ran git pull\n  \u{2514} Already up to date.\n    ## main\n\u{2022} Pulled, nothing changed.";
+        assert_eq!(tidy(codex, "pull it"), "Pulled, nothing changed.");
+        let asking =
+            "  \u{2503}  Permission required\n  \u{2503}  $ rm pear\n  \u{2503}  Allow once   enter confirm\n more\n 1\n 2\n 3\n 4\n 5\n 6\n 7\n 8";
+        assert!(tidy(asking, "").contains("rm pear"));
     }
 
     #[test]
