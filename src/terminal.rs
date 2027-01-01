@@ -59,6 +59,7 @@ pub fn resume(kind: &str) -> Option<&'static [&'static str]> {
 const COLUMNS: u16 = 44;
 const ROWS: u16 = 100;
 const HISTORY: usize = 2000;
+const WIDE: u16 = 600;
 /// An agent takes what comes at once for a paste, where enter is a new line. So enter follows a moment later.
 const BEFORE_ENTER: Duration = Duration::from_millis(300);
 const GRACE: Duration = Duration::from_secs(5);
@@ -129,11 +130,26 @@ impl Files {
 
 impl Terminal {
     pub fn start(program: &Path, arguments: &[&str], cwd: &Path, surroundings: &[(&str, std::ffi::OsString)]) -> Result<Self> {
-        let pair = native_pty_system().openpty(PtySize { rows: ROWS, cols: COLUMNS, pixel_width: 0, pixel_height: 0 })?;
+        Self::sized(COLUMNS, program, arguments, cwd, surroundings)
+    }
+
+    /// For what must not be cut at the end of a line.
+    pub fn wide(program: &Path, arguments: &[&str], cwd: &Path, surroundings: &[(&str, std::ffi::OsString)]) -> Result<Self> {
+        Self::sized(WIDE, program, arguments, cwd, surroundings)
+    }
+
+    fn sized(columns: u16, program: &Path, arguments: &[&str], cwd: &Path, surroundings: &[(&str, std::ffi::OsString)]) -> Result<Self> {
+        let pair = native_pty_system().openpty(PtySize { rows: ROWS, cols: columns, pixel_width: 0, pixel_height: 0 })?;
         let mut command = CommandBuilder::new(program);
         command.args(arguments);
         command.cwd(cwd);
         command.env("TERM", "xterm-256color");
+        // Nobody sits at this computer: a browser that opens there helps no one, so agents are to show the link.
+        command.env_remove("DISPLAY");
+        command.env_remove("WAYLAND_DISPLAY");
+        command.env("BROWSER", "false");
+        command.env("NO_BROWSER", "true");
+        command.env("NO_OPEN_BROWSER", "1");
         for (name, value) in surroundings {
             command.env(name, value);
         }
@@ -151,7 +167,7 @@ impl Terminal {
             })
         });
 
-        let size = (std::num::NonZeroU16::new(ROWS).ok_or("rows")?, std::num::NonZeroU16::new(COLUMNS).ok_or("columns")?);
+        let size = (std::num::NonZeroU16::new(ROWS).ok_or("rows")?, std::num::NonZeroU16::new(columns).ok_or("columns")?);
         let screen = Arc::new(Mutex::new(vt100::Parser::new(size.0, size.1, HISTORY)));
         let (drawn, answers, mut reader) = (screen.clone(), input.clone(), pair.master.try_clone_reader()?);
         thread::spawn(move || {

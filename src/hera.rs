@@ -8,7 +8,7 @@ use crate::{
     places::Earlier,
     telegram::{Message, Press, Telegram, Update, short},
     terminal::Terminal,
-    tidy::{asks, tidy},
+    tidy::{asks, needs_login, tidy},
     unique, words,
 };
 use serde_json::{Value, json};
@@ -82,6 +82,10 @@ enum About {
     Folder(Vec<Value>),
     Session(Vec<Earlier>),
     Agent,
+    /// Which agent to log in.
+    LoginPick,
+    /// This one says it is not logged in.
+    Login(String),
     /// The folder for this agent.
     AgentFolder(String),
     /// Keys for the screen above them, good only while it is still the same.
@@ -121,6 +125,7 @@ impl About {
 }
 
 mod extras;
+mod login;
 mod settings;
 use settings::Setting;
 
@@ -138,6 +143,16 @@ struct Running {
     starting: Option<Instant>,
     /// The message with the screen. A newer one takes its place.
     shown: Option<i64>,
+    /// The agent that logs in here, when this is a login and no agent.
+    login: Option<String>,
+}
+
+impl Running {
+    fn new(terminal: Terminal, name: String, login: Option<String>) -> Self {
+        let starting = login.is_none().then(Instant::now);
+        let (looked, sent, said, waiting) = Default::default();
+        Self { terminal, name, looked, sent, said, waiting, starting, shown: None, login }
+    }
 }
 
 pub struct Hera {
@@ -338,6 +353,7 @@ impl Hera {
                 "/up" => return self.show(topic, 1),
                 "/key" => return self.key(topic, rest.trim()),
                 "/update" => return self.update(topic),
+                "/login" => return self.login_here(topic, rest.trim()),
                 "/model" => return self.setting(topic, Setting::Model, rest.trim()),
                 "/effort" => return self.setting(topic, Setting::Effort, rest.trim()),
                 "/mode" => return self.setting(topic, Setting::Mode, rest.trim()),
@@ -352,6 +368,9 @@ impl Hera {
             if let Some(asked) = self.choices.iter().position(|it| it.topic == topic && matches!(it.about, About::Question { .. })) {
                 let choice = self.choices.remove(asked);
                 return self.answer(choice, text.into());
+            }
+            if self.terminals.get(&topic).is_some_and(|it| it.login.is_some()) {
+                return self.login_input(topic, message.message_id, text);
             }
         }
         let attached = match (document, picture) {
@@ -475,9 +494,9 @@ impl Hera {
     }
 
     fn stop(&mut self, topic: i64) -> Result<()> {
-        if self.terminals.remove(&topic).is_some() {
+        if let Some(running) = self.terminals.remove(&topic) {
             self.drop_keys(topic);
-            return self.tell(topic, words::STOPPED_AGENT);
+            return self.tell(topic, if running.login.is_some() { words::LOGIN_STOPPED } else { words::STOPPED_AGENT });
         }
         if self.sessions.remove(&topic).is_none() {
             return self.flash(topic, words::NOTHING_TO_STOP);
@@ -556,19 +575,7 @@ impl Hera {
         let name = self.memory.agents.get(&topic).cloned().unwrap_or_default();
         let surroundings = link::surroundings(&self.files.socket, &self.files.program, topic);
         let terminal = Terminal::start(&program, arguments, &cwd, &surroundings)?;
-        self.terminals.insert(
-            topic,
-            Running {
-                terminal,
-                name,
-                looked: String::new(),
-                sent: String::new(),
-                said: String::new(),
-                waiting: Vec::new(),
-                starting: Some(Instant::now()),
-                shown: None,
-            },
-        );
+        self.terminals.insert(topic, Running::new(terminal, name, None));
         Ok(())
     }
 
@@ -639,7 +646,7 @@ impl Hera {
                 let waited = since.elapsed() >= READY_WITHIN;
                 running.looked.clone_from(&now);
                 // A question is shown and waits for its answer: a message typed into it would answer it.
-                if (still || waited) && asks(&now) {
+                if (still || waited) && (asks(&now) || needs_login(&now)) {
                     if now != running.sent {
                         running.sent.clone_from(&now);
                         rested.push((topic, now));
@@ -671,11 +678,23 @@ impl Hera {
             }
         }
         for (topic, text) in rested {
+            if self.terminals.get(&topic).is_some_and(|it| it.login.is_some()) {
+                self.login_screen(topic, text)?;
+                continue;
+            }
+            let kind = needs_login(&text).then(|| self.memory.started.get(&topic).map(|it| it.kind.clone())).flatten();
             self.screen(topic, text, false)?;
+            if let Some(kind) = kind {
+                self.offer_login(topic, &kind)?;
+            }
         }
         for (topic, last) in ended {
-            self.terminals.remove(&topic);
+            let login = self.terminals.remove(&topic).is_some_and(|it| it.login.is_some());
             self.drop_keys(topic);
+            if login {
+                self.login_ended(topic, &last)?;
+                continue;
+            }
             if !last.is_empty() {
                 self.telegram.screen(self.owner, topic, &last, None)?;
             }
@@ -687,7 +706,8 @@ impl Hera {
     // Agents that reach each other.
 
     fn name(&self, topic: i64) -> Option<String> {
-        if self.terminals.contains_key(&topic) {
+        // A login is nothing another agent may read or write to.
+        if self.terminals.get(&topic).is_some_and(|it| it.login.is_none()) {
             return self.memory.agents.get(&topic).cloned();
         }
         self.memory.topics.get(&topic).map(|it| format!("claude · {}", self.files.short(&it.cwd)))
@@ -823,6 +843,14 @@ impl Hera {
                 };
                 first.iter().try_for_each(|content| self.say(topic, content))
             }
+            About::LoginPick => {
+                self.delete(choice.message);
+                self.login(choice.topic, &label)
+            }
+            About::Login(ref kind) => {
+                self.delete(choice.message);
+                self.login(choice.topic, kind)
+            }
             About::Agent => {
                 self.delete(choice.message);
                 self.pick_agent_folder(choice.topic, &label)
@@ -952,6 +980,12 @@ impl Hera {
                 }
                 let errors = line["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
                 let why = if errors.is_empty() { line["result"].as_str().or(line["subtype"].as_str()).unwrap_or_default() } else { &errors };
+                if needs_login(why) {
+                    let why = words::failed(why);
+                    self.sessions.remove(&topic);
+                    self.tell(topic, &why)?;
+                    return self.offer_login(topic, "claude");
+                }
                 Err(why.into())
             }
             "control_request" => {

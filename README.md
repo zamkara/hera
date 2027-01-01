@@ -27,6 +27,10 @@ Hera is the terminal: it starts your agent, draws its screen and sends it to you
 
 Name more agents in `~/.config/hera/agents`, one program name in a line.
 
+## Logging in without a screen
+
+Hera works on a machine nobody sits at. When an agent says it is not logged in, press **Log in** under its message, or send `/login codex`. Open the link on your phone and write the code back if it asks for one; Hera deletes that message. If the browser ends at a `localhost` address that does not open, send the address to Hera and she passes it on to the agent.
+
 ## Agents that work together
 
 Like panes in a terminal multiplexer, an agent in one topic can reach an agent in another. It runs these itself, so tell it to run `hera help`:
@@ -57,6 +61,7 @@ Nothing shows up on your desktop: the terminals live inside Hera, and every proj
 | `/folder my-app` | make a new project folder |
 | `/model`, `/effort` | of the Claude session in this topic, with buttons or as `/model opus` |
 | `/mode` | its permission mode: `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` |
+| `/login` | log an agent in from the chat |
 | `/update` | install the newest release and restart |
 | `/version` | which version runs |
 | `/list` | sessions, also those open in a terminal |

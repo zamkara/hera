@@ -453,6 +453,33 @@ fn what_is_written_while_an_agent_starts_is_not_lost() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn an_agent_is_logged_in_from_the_chat() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let topic = codex(&fake);
+    fake.writes(topic, "locked");
+    let login = button(&fake.sent_within("codex is not logged in.", LOOK), words::LOG_IN);
+    fake.presses_as(OWNER, topic, &login);
+    fake.sent_within("https://example.com/device", LOOK);
+
+    let browser = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://127.0.0.1:{}/callback?code=x", browser.local_addr()?.port());
+    let asked = std::thread::spawn(move || -> std::io::Result<()> {
+        use std::io::{Read, Write};
+        let (mut stream, _) = browser.accept()?;
+        let _ = stream.read(&mut [0; 1024])?;
+        stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+    });
+    fake.writes(topic, &address);
+    fake.sent_within(words::PASSED_ON, LOOK);
+    asked.join().expect("a browser")?;
+
+    fake.writes(topic, "AB-12");
+    fake.sent_within("got AB-12", LOOK);
+    fake.sent_within(words::AGENT_ENDED, LOOK);
+    Ok(())
+}
+
 /// With the real Claude Code, in an empty folder. Everything else here pretends.
 #[test]
 #[ignore = "uses the Claude account of this computer: cargo test -- --ignored"]
