@@ -1,0 +1,235 @@
+//! The few things of the Bot API that Hera uses. <https://core.telegram.org/bots/api>
+use crate::Result;
+use base64::{Engine, prelude::BASE64_STANDARD};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{error::Error, fmt, thread::sleep, time::Duration};
+use ureq::Agent;
+
+/// How long Telegram may hold the connection open while there is nothing new.
+const HOLD: u64 = 50;
+const PLAIN: usize = 4000;
+const RICH: usize = 30_000;
+/// The largest file a bot may fetch.
+const PICTURE: u64 = 20 * 1024 * 1024;
+/// A short loss of the connection does not lose an answer.
+const TRIES: usize = 12;
+const BETWEEN: Duration = Duration::from_secs(5);
+
+#[derive(Deserialize)]
+pub struct Person {
+    pub id: i64,
+}
+
+#[derive(Deserialize)]
+pub struct Chat {
+    pub id: i64,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+#[derive(Deserialize)]
+pub struct Photo {
+    pub file_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct Message {
+    pub message_id: i64,
+    pub message_thread_id: Option<i64>,
+    pub from: Option<Person>,
+    pub chat: Chat,
+    pub text: Option<String>,
+    pub caption: Option<String>,
+    pub photo: Option<Vec<Photo>>,
+    pub forum_topic_created: Option<Value>,
+    pub forum_topic_edited: Option<Value>,
+}
+
+#[derive(Deserialize)]
+pub struct Press {
+    pub id: String,
+    pub from: Person,
+    pub data: Option<String>,
+    pub message: Option<Message>,
+}
+
+#[derive(Deserialize)]
+pub struct Update {
+    pub update_id: i64,
+    pub message: Option<Message>,
+    pub callback_query: Option<Press>,
+}
+
+#[derive(Deserialize)]
+pub struct Me {
+    pub username: String,
+    #[serde(default)]
+    pub has_topics_enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Answer<T> {
+    result: Option<T>,
+    description: Option<String>,
+    parameters: Option<Parameters>,
+}
+
+#[derive(Deserialize)]
+struct Parameters {
+    retry_after: Option<u64>,
+}
+
+/// Either Telegram said no, or it is not known whether it was done.
+#[derive(Debug)]
+pub struct Failure {
+    pub refused: bool,
+    text: String,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        to.write_str(&self.text)
+    }
+}
+
+impl Error for Failure {}
+
+/// Parts of at most `size` letters, cut at the end of a line where there is one.
+pub fn parts(text: &str, size: usize) -> Vec<&str> {
+    let mut all = Vec::new();
+    let mut rest = text;
+    while let Some((limit, _)) = rest.char_indices().nth(size) {
+        let line = rest[..limit].rfind('\n').filter(|&at| at > limit / 2);
+        all.push(&rest[..line.unwrap_or(limit)]);
+        rest = &rest[line.map_or(limit, |at| at + 1)..];
+    }
+    if !rest.trim().is_empty() {
+        all.push(rest);
+    }
+    all
+}
+
+#[derive(Clone)]
+pub struct Telegram {
+    agent: Agent,
+    server: String,
+    token: String,
+}
+
+impl Telegram {
+    pub fn new(server: &str, token: &str) -> Self {
+        let agent = Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(HOLD + 15))).build().into();
+        Self { agent, server: server.into(), token: token.into() }
+    }
+
+    /// The address holds the token, so an error never carries the address.
+    fn once<T: DeserializeOwned>(&self, method: &str, body: &Value) -> Option<Answer<T>> {
+        self.agent.post(format!("{}/bot{}/{method}", self.server, self.token)).send_json(body).ok()?.body_mut().read_json().ok()
+    }
+
+    fn call_within<T: DeserializeOwned>(&self, method: &str, body: &Value, tries: usize) -> std::result::Result<T, Failure> {
+        let (mut refused, mut why) = (false, "no connection".to_owned());
+        for turn in 1..=tries {
+            let wait = match self.once::<T>(method, body) {
+                Some(Answer { result: Some(result), .. }) => return Ok(result),
+                Some(Answer { description, parameters, .. }) => {
+                    (refused, why) = (true, description.unwrap_or_default());
+                    let Some(seconds) = parameters.and_then(|it| it.retry_after) else { break };
+                    Duration::from_secs(seconds)
+                }
+                None => {
+                    refused = false;
+                    BETWEEN
+                }
+            };
+            if turn < tries {
+                sleep(wait);
+            }
+        }
+        Err(Failure { refused, text: format!("Telegram {method}: {why}") })
+    }
+
+    /// Tried again when the connection is lost: an answer that comes twice is better than one that never comes.
+    pub fn call<T: DeserializeOwned>(&self, method: &str, body: &Value) -> std::result::Result<T, Failure> {
+        self.call_within(method, body, TRIES)
+    }
+
+    /// Not tried again: a second topic would stay.
+    pub fn create_topic(&self, chat: i64, name: &str) -> Result<i64> {
+        #[derive(Deserialize)]
+        struct Created {
+            message_thread_id: i64,
+        }
+        Ok(self.call_within::<Created>("createForumTopic", &json!({ "chat_id": chat, "name": short(name, 128) }), 1)?.message_thread_id)
+    }
+
+    pub fn me(&self) -> Result<Me> {
+        Ok(self.call("getMe", &json!({}))?)
+    }
+
+    pub fn updates(&self, offset: i64) -> Result<Vec<Update>> {
+        Ok(self.call_within("getUpdates", &json!({ "offset": offset, "timeout": HOLD, "allowed_updates": ["message", "callback_query"] }), 1)?)
+    }
+
+    /// Shown for a few seconds. It is not worth a second try.
+    pub fn typing(&self, chat: i64, topic: i64) -> Result<bool> {
+        Ok(self.call_within("sendChatAction", &with_topic(json!({ "chat_id": chat, "action": "typing" }), topic), 1)?)
+    }
+
+    pub fn send(&self, chat: i64, topic: i64, text: &str, buttons: Option<Value>) -> Result<i64> {
+        let mut body = json!({ "chat_id": chat, "text": short(text, PLAIN), "link_preview_options": { "is_disabled": true } });
+        if let Some(rows) = buttons {
+            body["reply_markup"] = json!({ "inline_keyboard": rows });
+        }
+        Ok(self.call::<Message>("sendMessage", &with_topic(body, topic))?.message_id)
+    }
+
+    /// What Claude writes is Markdown. When Telegram cannot read it, the words still arrive.
+    pub fn write(&self, chat: i64, topic: i64, markdown: &str) -> Result<()> {
+        for part in parts(markdown, RICH) {
+            let body = with_topic(json!({ "chat_id": chat, "rich_message": { "markdown": part } }), topic);
+            if let Err(error) = self.call::<Value>("sendRichMessage", &body) {
+                if !error.refused {
+                    return Err(error.into());
+                }
+                eprintln!("{error}");
+                for piece in parts(part, PLAIN) {
+                    self.send(chat, topic, piece, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces a question by what became of it, which also takes its buttons away.
+    pub fn settle(&self, chat: i64, message: i64, text: &str) -> Result<()> {
+        self.call::<Value>("editMessageText", &json!({ "chat_id": chat, "message_id": message, "text": short(text, PLAIN) }))?;
+        Ok(())
+    }
+
+    /// The picture as Claude takes it: base64.
+    pub fn picture(&self, id: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct File {
+            file_path: String,
+        }
+        let File { file_path } = self.call("getFile", &json!({ "file_id": id }))?;
+        let fetched = self.agent.get(format!("{}/file/bot{}/{file_path}", self.server, self.token)).call().ok().filter(|it| it.status().is_success());
+        let bytes = fetched
+            .and_then(|mut it| it.body_mut().with_config().limit(PICTURE).read_to_vec().ok())
+            .ok_or("Telegram: the picture could not be fetched")?;
+        Ok(BASE64_STANDARD.encode(bytes))
+    }
+}
+
+pub fn short(text: &str, size: usize) -> &str {
+    text.char_indices().nth(size).map_or(text, |(end, _)| &text[..end])
+}
+
+fn with_topic(mut body: Value, topic: i64) -> Value {
+    if topic != 0 {
+        body["message_thread_id"] = topic.into();
+    }
+    body
+}
