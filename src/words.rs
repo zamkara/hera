@@ -1,14 +1,21 @@
 //! Everything Hera says herself.
-pub const HELP: &str = "One topic, one agent.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent, in a terminal of Hera (codex, opencode, agy and more):\n/agent: pick the agent and the folder\n/agent codex my-app: start it at once\n/screen: see its screen\n/up: what stood above\n/key esc: press keys\n\n/list: sessions\n/stop: stop what runs in this topic";
-pub const COMMANDS: [(&str, &str); 9] = [
+pub const HELP: &str = "One topic, one agent.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent, in a terminal of Hera (codex, opencode, agy and more):\n/agent: pick the agent and the folder\n/agent codex my-app: start it at once\n/screen: see its screen\n/up: what stood above\n/key esc: press keys\n\nFiles:\nsend a photo or file to hand it to the agent\n/get notes.md: send me a file of the project\n/folder my-app: make a new project folder\n\n/list: sessions\n/stop: stop what runs in this topic\n/model, /effort, /mode: of a Claude session\n/update: install the newest Hera";
+pub const COMMANDS: [(&str, &str); 16] = [
     ("new", "New Claude session"),
     ("resume", "Resume a Claude session"),
     ("agent", "Start any agent: codex my-app"),
     ("screen", "Screen of the agent"),
     ("up", "What stood above it"),
     ("key", "Press keys: esc, enter, ctrl+c"),
+    ("get", "Send me a file of the project"),
+    ("folder", "New project folder"),
     ("list", "Sessions"),
+    ("model", "Model of this session"),
+    ("effort", "Effort of this session"),
+    ("mode", "Permission mode"),
     ("stop", "Stop what runs in this topic"),
+    ("update", "Install the newest Hera"),
+    ("version", "Which version runs"),
     ("help", "How to use"),
 ];
 pub const OWNER: &str = "Paired. Only this account is answered from now on. Send /help to begin.";
@@ -51,11 +58,50 @@ pub fn may_link(other: &str) -> String {
 pub fn passed(name: &str, topic: i64, text: &str) -> String {
     format!("[from {name}, agent {topic}] {text}")
 }
+pub const CONTINUE: &str = "Continue";
+pub const FRESH: &str = "Start fresh";
+pub const STARTED_AGAIN: &str = "The agent is starting again. Write your message once it is there.";
+pub const UPDATE: &str = "Update";
+pub const CANCEL: &str = "Cancel";
+pub const UPDATING: &str = "Looking for a newer version...";
+pub const NEWEST: &str = "This is the newest version already.";
+pub const RESTARTING: &str = "Restarting into the new version.";
+pub const FOLDER_FIRST: &str = "Pick a folder first: write something, or use /new.";
+pub const GET_USAGE: &str = "Write which file of the project, for example: /get README.md";
+pub const NO_FILE: &str = "There is no such file in the folder of this topic, or it is over 50 MB.";
+pub const FOLDER_USAGE: &str = "Write one name, for example: /folder my-app";
+pub fn agents_stop(count: usize) -> String {
+    format!("{count} agent(s) in terminals will stop for the update. You can continue them afterwards.")
+}
+pub fn installed(version: &str) -> String {
+    format!("Installed {version}. Restarting, back in about 10 seconds. If not: systemctl --user start hera")
+}
+pub fn up(version: &str) -> String {
+    format!("Hera {version} is up.")
+}
+pub fn made(name: &str) -> String {
+    format!("Folder {name} is made. /new {name} or /agent codex {name}")
+}
+pub fn attached(path: &str, text: &str) -> String {
+    format!("{text} [file: {path}]").trim().to_owned()
+}
+pub const ALWAYS: &str = "Always allow";
+pub const ALWAYS_MEANS: &str = "Always allow would add:";
+pub const CLAUDE_ONLY: &str = "This works in the topic of a Claude session.";
+pub const BYPASS: &str = "Claude now runs everything without asking you.";
+pub fn current(what: &str, value: &str) -> String {
+    format!("The {what} is {value}. Change it to:")
+}
+pub fn set(what: &str, value: &str) -> String {
+    format!("The {what} is {value} from your next message.")
+}
+pub fn not_offered(value: &str, offered: &str) -> String {
+    format!("\"{value}\" is not one of: {offered}")
+}
 pub const STOPPED_AGENT: &str = "Agent stopped.";
 pub const NOT_AN_AGENT: &str = "No agent runs in this topic.";
-pub const AGENT_ENDED: &str = "The agent has ended. /agent starts a new one.";
-pub const UNKNOWN_KEY: &str = "Keys: enter, esc, tab, shift+tab, space, backspace, up, down, left, right, ctrl+a to ctrl+z, or one character.";
-pub const NO_PICTURES_HERE: &str = "Agents in a terminal can only take text.";
+pub const AGENT_ENDED: &str = "The agent is not running. Start it again?";
+pub const UNKNOWN_KEY: &str = "Keys: enter, esc, tab, shift+tab, space, backspace, delete, home, end, pageup, pagedown, up, down, left, right, ctrl+a to ctrl+z, or one character.";
 pub const EMPTY_SCREEN: &str = "(empty screen)";
 
 pub fn no_folder(name: &str) -> String {

@@ -5,6 +5,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{error::Error, fmt, thread::sleep, time::Duration};
 use ureq::Agent;
+use ureq::unversioned::multipart::{Form, Part};
 
 /// How long Telegram may hold the connection open while there is nothing new.
 const HOLD: u64 = 50;
@@ -30,6 +31,12 @@ pub struct Chat {
 }
 
 #[derive(Deserialize)]
+pub struct Document {
+    pub file_id: String,
+    pub file_name: Option<String>,
+}
+
+#[derive(Deserialize)]
 pub struct Photo {
     pub file_id: String,
 }
@@ -43,6 +50,7 @@ pub struct Message {
     pub text: Option<String>,
     pub caption: Option<String>,
     pub photo: Option<Vec<Photo>>,
+    pub document: Option<Document>,
     pub forum_topic_created: Option<Value>,
     pub forum_topic_edited: Option<Value>,
 }
@@ -220,18 +228,38 @@ impl Telegram {
         Ok(())
     }
 
-    /// The picture as Claude takes it: base64.
-    pub fn picture(&self, id: &str) -> Result<String> {
+    /// A file that was sent to the bot.
+    pub fn file(&self, id: &str) -> Result<Vec<u8>> {
         #[derive(Deserialize)]
         struct File {
             file_path: String,
         }
         let File { file_path } = self.call("getFile", &json!({ "file_id": id }))?;
         let fetched = self.agent.get(format!("{}/file/bot{}/{file_path}", self.server, self.token)).call().ok().filter(|it| it.status().is_success());
-        let bytes = fetched
+        Ok(fetched
             .and_then(|mut it| it.body_mut().with_config().limit(PICTURE).read_to_vec().ok())
-            .ok_or("Telegram: the picture could not be fetched")?;
-        Ok(BASE64_STANDARD.encode(bytes))
+            .ok_or("Telegram: the file could not be fetched")?)
+    }
+
+    /// The picture as Claude takes it: base64.
+    pub fn picture(&self, id: &str) -> Result<String> {
+        Ok(BASE64_STANDARD.encode(self.file(id)?))
+    }
+
+    pub fn send_file(&self, chat: i64, topic: i64, name: &str, bytes: &[u8]) -> Result<()> {
+        let (chat, topic_name) = (chat.to_string(), topic.to_string());
+        let mut form = Form::new().text("chat_id", &chat).part("document", Part::bytes(bytes).file_name(name));
+        if topic != 0 {
+            form = form.text("message_thread_id", &topic_name);
+        }
+        // The address holds the token, so the error never carries it.
+        let sent = self.agent.post(format!("{}/bot{}/sendDocument", self.server, self.token)).send(form);
+        let answer: Option<Answer<Value>> = sent.ok().and_then(|mut it| it.body_mut().read_json().ok());
+        match answer {
+            Some(Answer { result: Some(_), .. }) => Ok(()),
+            Some(Answer { description, .. }) => Err(format!("Telegram sendDocument: {}", description.unwrap_or_default()).into()),
+            None => Err("Telegram sendDocument: no connection".into()),
+        }
     }
 }
 

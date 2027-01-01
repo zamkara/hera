@@ -20,11 +20,25 @@ pub struct Settings {
     pub username: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Topic {
     pub cwd: PathBuf,
     pub name: String,
     pub session: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The permission mode.
+    #[serde(default)]
+    pub mode: Option<String>,
+}
+
+/// An agent that was started in a topic, so that it can be started there again.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Launch {
+    pub kind: String,
+    pub cwd: PathBuf,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -38,6 +52,11 @@ pub struct Memory {
     /// Topics that had an agent in a terminal. They end with Hera, but the topic is still not one for Claude.
     #[serde(default)]
     pub agents: BTreeMap<i64, String>,
+    #[serde(default)]
+    pub started: BTreeMap<i64, Launch>,
+    /// The topic that asked for an update, told once the new version is up.
+    #[serde(default)]
+    pub updated: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -55,6 +74,10 @@ pub struct Files {
     /// Where agents ask for each other, and the program they ask with.
     pub socket: PathBuf,
     pub program: PathBuf,
+    /// More agents than Hera knows, one name in a line.
+    pub more: PathBuf,
+    /// What `/update` runs: the install script this version was built with.
+    pub installer: String,
     pub server: String,
 }
 
@@ -70,6 +93,8 @@ impl Files {
             claude: "claude".into(),
             socket: home.join(".local/share/hera/hera.sock"),
             program: env::current_exe()?,
+            more: home.join(".config/hera/agents"),
+            installer: include_str!("../install.sh").into(),
             path: env::var_os("PATH").map(|it| env::split_paths(&it).collect()).unwrap_or_default(),
             server: "https://api.telegram.org".into(),
         })

@@ -56,6 +56,8 @@ impl Fake {
             path: vec![at.join("bin")],
             socket: at.join("hera.sock"),
             program: env!("CARGO_BIN_EXE_hera").into(),
+            more: at.join("agents"),
+            installer: "true".into(),
             server,
         };
         Ok(Self { desk, files, home })
@@ -100,6 +102,15 @@ impl Fake {
     pub fn named(&self, from: i64, username: &str, text: &str) {
         let person = json!({ "id": from, "username": username });
         self.update(json!({ "message": { "message_id": 1, "from": person, "chat": { "id": from, "type": "private" }, "text": text } }));
+    }
+
+    /// The owner sends a file.
+    pub fn sends(&self, topic: i64, name: &str, caption: &str) {
+        let chat = json!({ "id": OWNER, "type": "private" });
+        let mut message = json!({ "message_id": 1, "from": { "id": OWNER }, "chat": chat, "caption": caption });
+        message["document"] = json!({ "file_id": "f", "file_name": name });
+        message["message_thread_id"] = topic.into();
+        self.update(json!({ "message": message }));
     }
 
     pub fn writes(&self, topic: i64, text: &str) {
@@ -194,10 +205,13 @@ fn answer(method: &str, body: &[u8], desk: &Mutex<Desk>) -> Value {
         return desk.lock().expect("the desk").updates.drain(..).collect();
     }
     let mut desk = desk.lock().expect("the desk");
-    desk.calls.push((method.into(), serde_json::from_slice(body).expect("JSON")));
+    let said = || json!({ "upload": String::from_utf8_lossy(body) });
+    desk.calls.push((method.into(), serde_json::from_slice(body).unwrap_or_else(|_| said())));
     desk.count += 1;
     match method {
         "getme" => json!({ "username": "hera", "has_topics_enabled": true }),
+        "getfile" => json!({ "file_path": "docs/file" }),
+        "senddocument" => json!({ "message_id": desk.count }),
         "createforumtopic" => json!({ "message_thread_id": desk.count }),
         "sendmessage" => json!({ "message_id": desk.count, "chat": { "id": OWNER, "type": "private" } }),
         _ => json!(true),

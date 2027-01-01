@@ -3,11 +3,11 @@
 use crate::{
     Result,
     claude::{Claude, Said},
-    files::{Files, Memory, Topic, write},
+    files::{Files, Launch, Memory, Topic, write},
     link::{self, Answer, Request, Wish},
     places::Earlier,
     telegram::{Message, Press, Telegram, Update, short},
-    terminal::{KINDS, Terminal},
+    terminal::Terminal,
     unique, words,
 };
 use serde_json::{Value, json};
@@ -28,6 +28,8 @@ const TICK: Duration = Duration::from_secs(3);
 const MOST_TERMINALS: usize = 8;
 /// Messages between agents until the owner writes again, so that two of them cannot talk on for ever.
 const MOST_PASSED: usize = 20;
+/// How long a passing notice stays.
+const FLASH: Duration = Duration::from_secs(30);
 const RETRY: Duration = Duration::from_secs(10);
 /// After a week without any, Telegram begins to count updates somewhere else.
 const COUNTED: u64 = 6 * 24 * 60 * 60;
@@ -44,6 +46,8 @@ pub enum Event {
     Said(i64, u64, Said),
     /// An agent asks for another one.
     Asked(Request, Sender<Answer>),
+    /// The install script is done for the topic that asked: the version that is there now, or why not.
+    Updated(i64, std::result::Result<String, String>),
     Tick,
 }
 
@@ -52,6 +56,8 @@ struct Session {
     number: u64,
     /// Since when nothing is going on, or nothing while it works.
     idle: Option<Instant>,
+    /// Its settings changed while it worked: it ends when it is done.
+    stale: bool,
 }
 
 /// Buttons under one message, known by a name that never comes back: after a restart an old button must not answer a new question.
@@ -77,7 +83,16 @@ enum About {
     Link {
         to: i64,
     },
+    /// How to start the agent of a topic again.
+    Restart,
+    Setting(Setting),
+    /// Agents would stop for the update.
+    Update,
     Permission {
+        /// What Claude Code proposes for not asking again.
+        always: Option<Value>,
+        /// The parts of a long request above the buttons.
+        above: Vec<i64>,
         request: String,
         input: Value,
         until: Instant,
@@ -92,11 +107,15 @@ enum About {
 impl About {
     fn request(&self) -> Option<(&str, &Value, Instant)> {
         match self {
-            Self::Permission { request, input, until } | Self::Question { request, input, until } => Some((request, input, *until)),
+            Self::Permission { request, input, until, .. } | Self::Question { request, input, until } => Some((request, input, *until)),
             _ => None,
         }
     }
 }
+
+mod extras;
+mod settings;
+use settings::Setting;
 
 /// An agent in a terminal of Hera.
 struct Running {
@@ -105,6 +124,8 @@ struct Running {
     /// The screen at the last look, and the one that was last sent.
     looked: String,
     sent: String,
+    /// The message with the screen. A newer one takes its place.
+    shown: Option<i64>,
 }
 
 pub struct Hera {
@@ -118,6 +139,11 @@ pub struct Hera {
     /// Who may reach whom, as long as Hera runs.
     links: BTreeSet<(i64, i64)>,
     passed: usize,
+    updating: bool,
+    /// Notices that go away by themselves.
+    flashes: Vec<(i64, Instant)>,
+    /// A new version is installed: end, so that the service starts it.
+    over: bool,
     /// What Claude said last in a topic.
     last: BTreeMap<i64, String>,
     choices: Vec<Choice>,
@@ -143,7 +169,7 @@ impl Hera {
         let asked = events.clone();
         link::listen(&files.socket, move |request, reply| asked.send(Event::Asked(request, reply)).is_ok())?;
         println!("{}", words::AWAKE);
-        Ok(Self {
+        let mut hera = Self {
             telegram,
             owner,
             bot,
@@ -153,16 +179,30 @@ impl Hera {
             terminals: BTreeMap::new(),
             links: BTreeSet::new(),
             passed: 0,
+            updating: false,
+            flashes: Vec::new(),
+            over: false,
             last: BTreeMap::new(),
             choices: Vec::new(),
             events,
             count: 0,
-        })
+        };
+        if let Some(topic) = hera.memory.updated.take() {
+            hera.remember()?;
+            if let Err(error) = hera.tell(topic, &words::up(env!("CARGO_PKG_VERSION"))) {
+                eprintln!("{error}");
+            }
+        }
+        Ok(hera)
     }
 
     pub fn run(mut self, inbox: &Receiver<Event>) -> Result<()> {
         for event in inbox {
             self.take(event)?;
+            if self.over {
+                // Leaving with an error is what makes the service start again.
+                return Err(words::RESTARTING.into());
+            }
         }
         Ok(())
     }
@@ -174,6 +214,7 @@ impl Hera {
         let (topic, done) = match event {
             Event::Tick => return self.tick(),
             Event::Said(topic, number, said) => (topic, self.heard(topic, number, said)),
+            Event::Updated(topic, done) => (topic, self.updated(topic, done)),
             Event::Asked(request, reply) => {
                 let from = request.from;
                 let (answer, done) = match self.asked(request) {
@@ -226,6 +267,20 @@ impl Hera {
         self.telegram.send(self.owner, topic, text, None).map(drop)
     }
 
+    /// Takes a message out of the chat. One that stays is not worth stopping for.
+    fn delete(&self, message: i64) {
+        if let Err(error) = self.telegram.call::<Value>("deleteMessage", &json!({ "chat_id": self.owner, "message_id": message })) {
+            eprintln!("{error}");
+        }
+    }
+
+    /// Says something that is of no use a moment later.
+    fn flash(&mut self, topic: i64, text: &str) -> Result<()> {
+        let message = self.telegram.send(self.owner, topic, text, None)?;
+        self.flashes.push((message, Instant::now() + FLASH));
+        Ok(())
+    }
+
     fn working(&self) -> usize {
         self.sessions.values().filter(|it| it.idle.is_none()).count()
     }
@@ -240,6 +295,9 @@ impl Hera {
                 eprintln!("{error}");
             }
         }
+        let (old, fresh): (Vec<_>, Vec<_>) = std::mem::take(&mut self.flashes).into_iter().partition(|it| it.1 <= now);
+        self.flashes = fresh;
+        old.into_iter().for_each(|it| self.delete(it.0));
         if let Err(error) = self.watch() {
             eprintln!("{error}");
         }
@@ -254,7 +312,8 @@ impl Hera {
         }
         let text = message.text.as_ref().or(message.caption.as_ref()).map_or("", |it| it.trim());
         let picture = message.photo.as_ref().and_then(|it| it.last());
-        if picture.is_none() {
+        let document = message.document.as_ref();
+        if picture.is_none() && document.is_none() {
             let (command, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
             match command.split('@').next().unwrap_or_default() {
                 "/start" | "/help" => return self.tell(topic, words::HELP),
@@ -266,6 +325,13 @@ impl Hera {
                 "/screen" => return self.show(topic, 0),
                 "/up" => return self.show(topic, 1),
                 "/key" => return self.key(topic, rest.trim()),
+                "/update" => return self.update(topic),
+                "/model" => return self.setting(topic, Setting::Model, rest.trim()),
+                "/effort" => return self.setting(topic, Setting::Effort, rest.trim()),
+                "/mode" => return self.setting(topic, Setting::Mode, rest.trim()),
+                "/version" => return self.tell(topic, &words::up(env!("CARGO_PKG_VERSION"))),
+                "/get" => return self.get(topic, rest.trim()),
+                "/folder" => return self.new_folder(topic, rest.trim()),
                 _ => {}
             }
             if text.is_empty() {
@@ -276,12 +342,32 @@ impl Hera {
                 return self.answer(choice, text.into());
             }
         }
+        let attached = match (document, picture) {
+            (Some(file), _) => Some((file.file_id.as_str(), file.file_name.clone().unwrap_or_else(|| "file".into()))),
+            (None, Some(photo)) => Some((photo.file_id.as_str(), "photo.jpg".into())),
+            _ => None,
+        };
         if self.memory.agents.contains_key(&topic) {
-            return match self.terminals.get(&topic) {
-                None => self.tell(topic, words::AGENT_ENDED),
-                Some(_) if picture.is_some() => self.tell(topic, words::NO_PICTURES_HERE),
-                Some(running) => running.terminal.say(text),
+            if !self.terminals.contains_key(&topic) {
+                return self.offer_restart(topic);
+            }
+            let text = match attached {
+                Some((id, name)) => self.hand_over(topic, id, &name, text)?,
+                None => text.to_owned(),
             };
+            return match self.terminals.get(&topic) {
+                Some(running) => running.terminal.say(&text),
+                None => self.offer_restart(topic),
+            };
+        }
+        // Claude sees pictures itself. Any other file is put in its folder.
+        if let Some(file) = document {
+            if !self.memory.topics.contains_key(&topic) {
+                return self.tell(topic, words::FOLDER_FIRST);
+            }
+            let name = file.file_name.clone().unwrap_or_else(|| "file".into());
+            let content = self.hand_over(topic, &file.file_id, &name, text)?;
+            return self.say(topic, &content.into());
         }
         let content = match picture {
             None => text.into(),
@@ -316,7 +402,7 @@ impl Hera {
                 // When nobody listens any more, Hera is ending.
                 let _ = events.send(Event::Said(topic, number, said));
             })?;
-            self.sessions.insert(topic, Session { claude, number, idle: None });
+            self.sessions.insert(topic, Session { claude, number, idle: None, stale: false });
         }
         let session = self.sessions.get_mut(&topic).ok_or("no session")?;
         session.idle = None;
@@ -373,7 +459,7 @@ impl Hera {
             return self.tell(topic, words::STOPPED_AGENT);
         }
         if self.sessions.remove(&topic).is_none() {
-            return self.tell(topic, words::NOTHING_TO_STOP);
+            return self.flash(topic, words::NOTHING_TO_STOP);
         }
         self.forget(topic);
         self.tell(topic, words::STOPPED)
@@ -389,7 +475,7 @@ impl Hera {
     fn open_apart(&mut self, from: i64, cwd: PathBuf, earlier: Option<Earlier>) -> Result<i64> {
         let (name, session) = earlier.map_or_else(|| (self.files.short(&cwd), None), |it| (it.title, Some(it.id)));
         let topic = self.telegram.create_topic(self.owner, &name)?;
-        self.open(topic, Topic { cwd, name, session })?;
+        self.open(topic, Topic { cwd, name, session, ..Topic::default() })?;
         self.tell(from, &words::open_topic(&self.link(topic)))?;
         Ok(topic)
     }
@@ -407,7 +493,7 @@ impl Hera {
     fn new_agent(&mut self, from: i64, rest: &str) -> Result<()> {
         let mut parts = rest.split_whitespace();
         let Some(kind) = parts.next() else {
-            let installed: Vec<String> = KINDS.iter().filter(|it| self.files.installed(it).is_some()).map(|it| (*it).to_owned()).collect();
+            let installed: Vec<String> = self.files.kinds().into_iter().filter(|it| self.files.installed(it).is_some()).collect();
             if installed.is_empty() {
                 return self.tell(from, words::NO_AGENTS);
             }
@@ -429,23 +515,35 @@ impl Hera {
         if self.terminals.len() >= MOST_TERMINALS {
             return self.tell(from, &words::full(MOST_TERMINALS));
         }
-        let program = self.files.installed(kind).ok_or_else(|| words::no_kind(kind))?;
         let name = format!("{kind} · {}", self.files.short(cwd));
         let topic = self.telegram.create_topic(self.owner, &name)?;
-        let surroundings = link::surroundings(&self.files.socket, &self.files.program, topic);
-        let terminal = Terminal::start(&program, arguments, cwd, &surroundings)?;
         self.memory.agents.insert(topic, name.clone());
+        self.memory.started.insert(topic, Launch { kind: kind.into(), cwd: cwd.into() });
         self.remember()?;
-        self.terminals.insert(topic, Running { terminal, name: name.clone(), looked: String::new(), sent: String::new() });
-        self.tell(topic, &words::started(&name))?;
-        self.tell(from, &words::open_topic(&self.link(topic)))
+        self.run_agent(topic, arguments)?;
+        self.flash(topic, &words::started(&name))?;
+        self.flash(from, &words::open_topic(&self.link(topic)))
+    }
+
+    /// The agent of this topic, in a terminal of its own.
+    fn run_agent(&mut self, topic: i64, arguments: &[&str]) -> Result<()> {
+        let Launch { kind, cwd } = self.memory.started.get(&topic).cloned().ok_or("no agent")?;
+        if !self.files.still_inside(&cwd) {
+            return Err(words::OUTSIDE.into());
+        }
+        let program = self.files.installed(&kind).ok_or_else(|| words::no_kind(&kind))?;
+        let name = self.memory.agents.get(&topic).cloned().unwrap_or_default();
+        let surroundings = link::surroundings(&self.files.socket, &self.files.program, topic);
+        let terminal = Terminal::start(&program, arguments, &cwd, &surroundings)?;
+        self.terminals.insert(topic, Running { terminal, name, looked: String::new(), sent: String::new(), shown: None });
+        Ok(())
     }
 
     fn key(&mut self, topic: i64, keys: &str) -> Result<()> {
         let Some(running) = self.terminals.get(&topic) else { return self.tell(topic, words::NOT_AN_AGENT) };
         let keys: Vec<_> = keys.split_whitespace().collect();
         if keys.is_empty() || running.terminal.press(&keys).is_err() {
-            return self.tell(topic, words::UNKNOWN_KEY);
+            return self.flash(topic, words::UNKNOWN_KEY);
         }
         Ok(())
     }
@@ -465,6 +563,9 @@ impl Hera {
         let mut buttons = labels.iter().enumerate().map(|(index, key)| json!({ "text": key, "callback_data": format!("{name}:{index}") }));
         let rows: Vec<Vec<Value>> = KEYS.iter().map(|row| buttons.by_ref().take(row.len()).collect()).collect();
         let message = self.telegram.screen(self.owner, topic, &text, Some(rows.into()))?;
+        if let Some(old) = self.terminals.get_mut(&topic).and_then(|it| it.shown.replace(message)) {
+            self.delete(old);
+        }
         self.choices.push(Choice { name, topic, message, text, labels, about: About::Keys });
         Ok(())
     }
@@ -497,7 +598,7 @@ impl Hera {
             if !last.is_empty() {
                 self.telegram.screen(self.owner, topic, &last, None)?;
             }
-            self.tell(topic, words::AGENT_ENDED)?;
+            self.offer_restart(topic)?;
         }
         Ok(())
     }
@@ -611,24 +712,24 @@ impl Hera {
             return Ok(());
         }
         let Some(label) = choice.labels.get(index).cloned() else {
-            self.telegram.call::<Value>("deleteMessage", &json!({ "chat_id": self.owner, "message_id": choice.message }))?;
+            self.delete(choice.message);
             return self.pick(choice.topic, &choice.text, choice.labels.clone(), choice.about, index - choice.labels.len());
         };
         match choice.about {
-            About::Permission { ref request, ref input, .. } => {
-                let allowed = index == 0;
+            About::Permission { ref request, ref input, ref above, ref always, .. } => {
+                let allowed = index != 1;
                 let session = self.sessions.get_mut(&choice.topic).ok_or(words::GONE)?;
-                if allowed {
-                    session.claude.allow(request, input)?
-                } else {
-                    session.claude.deny(request, DENIED)?
+                match always {
+                    Some(rules) if index == 2 => session.claude.allow_always(request, input, rules)?,
+                    _ if allowed => session.claude.allow(request, input)?,
+                    _ => session.claude.deny(request, DENIED)?,
                 }
-                self.settle(&choice, if allowed { words::ALLOWED } else { words::DENIED });
+                above.iter().chain([&choice.message]).for_each(|&it| self.delete(it));
                 Ok(())
             }
             About::Question { .. } => self.answer(choice, label),
             About::Folder(first) => {
-                self.telegram.settle(self.owner, choice.message, &label)?;
+                self.delete(choice.message);
                 let cwd = self.files.folder(&label).ok_or_else(|| words::no_folder(&label))?;
                 if first.is_empty() {
                     return self.open_apart(choice.topic, cwd, None).map(drop);
@@ -636,38 +737,50 @@ impl Hera {
                 let topic = if choice.topic == 0 {
                     self.open_apart(0, cwd, None)?
                 } else {
-                    self.open(choice.topic, Topic { name: label, cwd, session: None })?;
+                    self.open(choice.topic, Topic { name: label, cwd, ..Topic::default() })?;
                     choice.topic
                 };
                 first.iter().try_for_each(|content| self.say(topic, content))
             }
             About::Agent => {
-                self.telegram.settle(self.owner, choice.message, &label)?;
+                self.delete(choice.message);
                 self.pick_agent_folder(choice.topic, &label)
             }
             About::AgentFolder(ref kind) => {
-                self.telegram.settle(self.owner, choice.message, &label)?;
+                self.delete(choice.message);
                 let cwd = self.files.folder(&label).ok_or_else(|| words::no_folder(&label))?;
                 self.start_agent(choice.topic, kind, &cwd, &[])
             }
             About::Link { to } => {
-                self.telegram.settle(self.owner, choice.message, &format!("{}\n{label}", choice.text))?;
+                self.delete(choice.message);
                 if label == words::ALLOW {
                     self.links.insert((choice.topic, to));
                 }
                 Ok(())
             }
+            About::Restart => {
+                self.delete(choice.message);
+                self.restart(choice.topic, label == words::CONTINUE)
+            }
+            About::Setting(which) => {
+                self.delete(choice.message);
+                self.set(choice.topic, which, &label)
+            }
+            About::Update => {
+                self.delete(choice.message);
+                if label == words::UPDATE { self.install(choice.topic) } else { Ok(()) }
+            }
             About::Keys => {
                 // The screen may ask something else by now, which the owner has not seen.
                 let same = self.terminals.get(&choice.topic).filter(|it| it.terminal.screen(0) == choice.text);
-                let Some(running) = same else { return self.tell(choice.topic, words::OLD) };
+                let Some(running) = same else { return self.flash(choice.topic, words::OLD) };
                 running.terminal.press(&[&label])?;
                 // The buttons stay: a choice can take several keys.
                 self.choices.push(choice);
                 Ok(())
             }
             About::Session(mut earlier) => {
-                self.telegram.settle(self.owner, choice.message, &label)?;
+                self.delete(choice.message);
                 let it = earlier.swap_remove(index);
                 self.open_apart(choice.topic, it.cwd.clone(), Some(it)).map(drop)
             }
@@ -691,6 +804,13 @@ impl Hera {
         }
     }
 
+    fn withdraw(&self, choice: &Choice) {
+        if let About::Permission { above, .. } = &choice.about {
+            above.iter().for_each(|&it| self.delete(it));
+        }
+        self.delete(choice.message);
+    }
+
     fn refuse(&mut self, choice: &Choice) {
         if let (Some(session), Some((request, ..))) = (self.sessions.get_mut(&choice.topic), choice.about.request())
             && let Err(error) = session.claude.deny(request, DENIED)
@@ -704,7 +824,7 @@ impl Hera {
         let (gone, left) = std::mem::take(&mut self.choices).into_iter().partition(|it| it.topic == topic && it.about.request().is_some());
         self.choices = left;
         let gone: Vec<Choice> = gone;
-        gone.iter().for_each(|it| self.settle(it, words::GONE));
+        gone.iter().for_each(|it| self.withdraw(it));
     }
 
     // What a session says.
@@ -742,7 +862,11 @@ impl Hera {
             }
             "result" => {
                 session.idle = Some(Instant::now());
-                if line["is_error"] != true {
+                let failed = line["is_error"] == true;
+                if session.stale {
+                    self.sessions.remove(&topic);
+                }
+                if !failed {
                     return Ok(());
                 }
                 let errors = line["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("\n");
@@ -757,7 +881,7 @@ impl Hera {
                 let request = line["request_id"].as_str();
                 if let Some(at) = self.choices.iter().position(|it| it.about.request().map(|(name, ..)| name) == request) {
                     let choice = self.choices.remove(at);
-                    self.settle(&choice, words::GONE);
+                    self.withdraw(&choice);
                 }
                 Ok(())
             }
@@ -780,21 +904,35 @@ impl Hera {
     }
 
     fn permission(&mut self, topic: i64, request: &str, tool: &str, about: &Value) -> Result<()> {
-        let whole = format!("{}: {}\n\n{}", words::ASKS, plain(tool), detail(&about["input"]));
+        let mut whole = format!("{}: {}\n\n{}", words::ASKS, plain(tool), detail(&about["input"]));
+        let always = about["permission_suggestions"].as_array().filter(|it| !it.is_empty()).map(|_| about["permission_suggestions"].clone());
+        if let Some(rules) = &always {
+            whole = format!(
+                "{whole}\n\n{}\n{}",
+                words::ALWAYS_MEANS,
+                rules.as_array().into_iter().flatten().map(detail).collect::<Vec<_>>().join("\n\n")
+            );
+        }
         // Every part is shown, and the buttons stand under the last one: nobody can agree to what they cannot see.
         let mut parts = crate::telegram::parts(&whole, SHOWN);
         let last = parts.pop().unwrap_or_default();
-        for part in parts {
-            self.tell(topic, part)?;
-        }
+        let above = parts.into_iter().map(|part| self.telegram.send(self.owner, topic, part, None)).collect::<Result<Vec<_>>>()?;
         let name = unique()?;
-        let buttons = json!([[
+        let mut buttons = json!([[
             { "text": words::ALLOW, "callback_data": format!("{name}:0"), "style": "success" },
             { "text": words::DENY, "callback_data": format!("{name}:1"), "style": "danger" },
         ]]);
+        let mut labels = vec![words::ALLOW.to_owned(), words::DENY.to_owned()];
+        if always.is_some() {
+            labels.push(words::ALWAYS.into());
+            if let Some(rows) = buttons.as_array_mut() {
+                rows.push(json!([{ "text": words::ALWAYS, "callback_data": format!("{name}:2") }]));
+            }
+        }
         let message = self.telegram.send(self.owner, topic, last, Some(buttons))?;
-        let about = About::Permission { request: request.into(), input: about["input"].clone(), until: Instant::now() + ANSWER_WITHIN };
-        self.choices.push(Choice { name, topic, message, text: last.into(), labels: vec![words::ALLOW.into(), words::DENY.into()], about });
+        let about =
+            About::Permission { always, above, request: request.into(), input: about["input"].clone(), until: Instant::now() + ANSWER_WITHIN };
+        self.choices.push(Choice { name, topic, message, text: last.into(), labels, about });
         Ok(())
     }
 
