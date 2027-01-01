@@ -12,19 +12,21 @@ use std::{
 const WAIT: Duration = Duration::from_secs(5 * 60);
 
 pub fn run(files: &Files) -> Result<()> {
-    let token = rpassword::prompt_password("Token dari BotFather (tidak ditampilkan): ")?.trim().to_owned();
+    let token = rpassword::prompt_password("Token from BotFather (not shown): ")?.trim().to_owned();
     let telegram = Telegram::new(&files.server, &token);
     let me = telegram.me()?;
     if !me.has_topics_enabled {
-        return Err(format!("@{} belum memakai topik. Nyalakan dulu di pengaturan bot di BotFather, lalu jalankan ini lagi.", me.username).into());
+        return Err(
+            format!("@{} does not use topics yet. Turn them on in the settings of the bot in BotFather, then run this again.", me.username).into()
+        );
     }
     let code = format!("{:08}", getrandom::u64()? % 100_000_000);
-    println!("Kirim kode ini ke @{} di Telegram: {code}", me.username);
+    println!("Send this code to @{} in Telegram: {code}", me.username);
     let owner = owner(&telegram, &code)?;
     write(&files.settings, &Settings { token, owner })?;
     fs::create_dir_all(&files.services)?;
     fs::write(files.services.join("hera.service"), service()?)?;
-    println!("Selesai. Nyalakan dengan:\nsystemctl --user daemon-reload && systemctl --user enable --now hera");
+    println!("Saved. Start it with:\nsystemctl --user daemon-reload && systemctl --user enable --now hera");
     Ok(())
 }
 
@@ -42,7 +44,7 @@ fn owner(telegram: &Telegram, code: &str) -> Result<i64> {
             }
         }
     }
-    Err("Kodenya tidak datang. Jalankan lagi.".into())
+    Err("The code did not arrive. Run this again.".into())
 }
 
 /// Claude Code and what it starts are found the way they are in this terminal.

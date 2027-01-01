@@ -23,12 +23,12 @@ section() {
 }
 
 {
-  section "Baru" feat
-  section "Perbaikan" fix
-  section "Lainnya" 'perf|refactor|docs|chore|test|ci|build'
+  section "New" feat
+  section "Fixes" fix
+  section "Other" 'perf|refactor|docs|chore|test|ci|build'
   other=$(grep -vE '^(feat|fix|perf|refactor|docs|chore|test|ci|build)(\(.*\))?!?:' <<<"$subjects" || true)
-  [ -z "$other" ] || printf '## Perubahan lain\n\n%s\n\n' "$(sed 's/^/- /' <<<"$other")"
-  printf '## Pasang\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/zamkara/hera/main/install.sh | sh\nhera setup\n```\n'
+  [ -z "$other" ] || printf '## More changes\n\n%s\n\n' "$(sed 's/^/- /' <<<"$other")"
+  printf '## Install\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/zamkara/hera/main/install.sh | sh\n```\n'
 } >notes.md
 
 echo "version=$version" >>"$GITHUB_OUTPUT"

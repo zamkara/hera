@@ -10,11 +10,11 @@ fn main() -> Result<()> {
     let files = Files::of_this_computer()?;
     match command.as_deref() {
         None => {
-            let settings = files.settings()?.ok_or("Hera belum diatur. Jalankan: hera setup")?;
+            let settings = files.settings()?.ok_or("Hera is not set up yet. Run: hera setup")?;
             let (events, inbox) = mpsc::channel();
             Hera::start(Telegram::new(&files.server, &settings.token), settings.owner, files, events)?.run(&inbox)
         }
         Some("setup") => setup::run(&files),
-        Some(_) => Err("hera: jalankan layanannya\nhera setup: atur token dan pemiliknya\nhera --version: versinya".into()),
+        Some(_) => Err("hera: run the service\nhera setup: set the token and the owner\nhera --version: the version".into()),
     }
 }

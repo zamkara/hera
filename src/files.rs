@@ -23,6 +23,17 @@ pub struct Topic {
     pub session: Option<String>,
 }
 
+/// A topic that shows an agent in a pane of herdr.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Watched {
+    pub pane: String,
+    pub kind: String,
+    /// The state that was last told.
+    pub seen: u64,
+    /// Only a pane Hera opened is ever closed by it.
+    pub mine: bool,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 pub struct Memory {
     pub offset: i64,
@@ -31,6 +42,8 @@ pub struct Memory {
     pub heard: u64,
     /// By the number of the topic. Messages outside a topic have the number 0.
     pub topics: BTreeMap<i64, Topic>,
+    #[serde(default)]
+    pub agents: BTreeMap<i64, Watched>,
 }
 
 #[derive(Clone)]
@@ -43,6 +56,7 @@ pub struct Files {
     pub conversations: PathBuf,
     pub services: PathBuf,
     pub claude: PathBuf,
+    pub herdr: PathBuf,
     pub server: String,
 }
 
@@ -52,10 +66,11 @@ impl Files {
         Ok(Self {
             settings: home.join(".config/hera/settings.json"),
             memory: home.join(".local/share/hera/memory.json"),
-            projects: home.join("Projects").canonicalize().map_err(|error| format!("Folder ~/Projects tidak bisa dibuka: {error}"))?,
+            projects: home.join("Projects").canonicalize().map_err(|error| format!("The folder ~/Projects cannot be opened: {error}"))?,
             conversations: home.join(".claude/projects"),
             services: home.join(".config/systemd/user"),
             claude: "claude".into(),
+            herdr: "herdr".into(),
             server: "https://api.telegram.org".into(),
         })
     }
