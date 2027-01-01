@@ -28,7 +28,11 @@ const TICK: Duration = Duration::from_secs(3);
 /// Agents in terminals at the same time.
 const MOST_TERMINALS: usize = 8;
 /// An agent that never stops drawing is written to after this time.
-const READY_WITHIN: Duration = Duration::from_secs(20);
+const READY_WITHIN: Duration = Duration::from_secs(25);
+/// Some show their first screen before they read what is typed.
+const READY_AFTER: Duration = Duration::from_secs(8);
+/// Lines of a question that stay open: its choices.
+const CHOICES: usize = 8;
 /// Messages between agents until the owner writes again, so that two of them cannot talk on for ever.
 const MOST_PASSED: usize = 20;
 /// How long a passing notice stays.
@@ -601,7 +605,11 @@ impl Hera {
         } else {
             // Of a long one the end is what matters.
             let skip = shown.chars().count().saturating_sub(SHOWN);
-            let message = self.telegram.send(self.owner, topic, &shown.chars().skip(skip).collect::<String>(), rows)?;
+            let shown: String = shown.chars().skip(skip).collect();
+            let message = match rows {
+                Some(rows) => self.telegram.folded(self.owner, topic, &shown, CHOICES, Some(rows))?,
+                None => self.telegram.send(self.owner, topic, &shown, None)?,
+            };
             // While the agent adds to one answer, it stays one message.
             if let Some(old) = self.terminals.get_mut(&topic).and_then(|it| it.shown.replace(message)) {
                 self.delete(old);
@@ -636,7 +644,7 @@ impl Hera {
                         running.sent.clone_from(&now);
                         rested.push((topic, now));
                     }
-                } else if still || waited {
+                } else if still && since.elapsed() >= READY_AFTER || waited {
                     running.starting = None;
                     running.sent = now;
                     ready.push((topic, std::mem::take(&mut running.waiting)));
@@ -989,7 +997,7 @@ impl Hera {
         // Every part is shown, and the buttons stand under the last one: nobody can agree to what they cannot see.
         let mut parts = crate::telegram::parts(&whole, SHOWN);
         let last = parts.pop().unwrap_or_default();
-        let above = parts.into_iter().map(|part| self.telegram.send(self.owner, topic, part, None)).collect::<Result<Vec<_>>>()?;
+        let above = parts.into_iter().map(|part| self.telegram.folded(self.owner, topic, part, 0, None)).collect::<Result<Vec<_>>>()?;
         let name = unique()?;
         let mut buttons = json!([[
             { "text": words::ALLOW, "callback_data": format!("{name}:0"), "style": "success" },
@@ -1002,7 +1010,7 @@ impl Hera {
                 rows.push(json!([{ "text": words::ALWAYS, "callback_data": format!("{name}:2") }]));
             }
         }
-        let message = self.telegram.send(self.owner, topic, last, Some(buttons))?;
+        let message = self.telegram.folded(self.owner, topic, last, 0, Some(buttons))?;
         let about =
             About::Permission { always, above, request: request.into(), input: about["input"].clone(), until: Instant::now() + ANSWER_WITHIN };
         self.choices.push(Choice { name, topic, message, text: last.into(), labels, about });

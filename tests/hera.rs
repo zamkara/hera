@@ -216,7 +216,7 @@ fn stopping_also_stops_what_was_started() -> Result<()> {
 }
 
 /// For a screen to come to rest.
-const LOOK: Duration = Duration::from_secs(15);
+const LOOK: Duration = Duration::from_secs(25);
 
 fn codex(fake: &Fake) -> i64 {
     fake.writes(0, "/agent codex pear");

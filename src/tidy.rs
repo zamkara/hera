@@ -15,7 +15,9 @@ const FULL: usize = 40;
 /// What the agent had to say, as a message: without borders, the input box and what stands under it, the echo of what
 /// was asked and how long it took, and with the lines of a paragraph joined again.
 pub fn tidy(screen: &str, said: &str) -> String {
-    let mut lines: Vec<&str> = screen.lines().collect();
+    // The sides of a box say nothing.
+    let mut lines: Vec<&str> =
+        screen.lines().map(|it| it.trim_end_matches([' ', '\u{2502}', '\u{2551}']).trim_start_matches(['\u{2502}', '\u{2551}'])).collect();
     let border = |line: &str| rule(line) && line.trim().starts_with(|it: char| !('\u{2800}'..='\u{28ff}').contains(&it));
     let rules: Vec<usize> = (0..lines.len()).filter(|&at| border(lines[at])).collect();
     // The box to type in is between the last two borders, close to the bottom.
@@ -27,6 +29,16 @@ pub fn tidy(screen: &str, said: &str) -> String {
     }
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = words(said);
+    // Some draw the box to type in with a heavy bar at its side.
+    let barred = |line: &&str| line.trim_start().starts_with('\u{2503}');
+    if let Some(bottom) = lines.iter().rposition(&barred)
+        && lines.len() - bottom <= 8
+    {
+        let top = lines[..bottom].iter().rposition(|it| !barred(it)).map_or(0, |at| at + 1);
+        if top > 0 && !lines[top..=bottom].iter().any(|it| !said.is_empty() && it.contains(said.as_str())) {
+            lines.truncate(top);
+        }
+    }
     let start: String = said.chars().take(20).collect();
     let echo = |line: &str| words(line).find(&start).is_some_and(|at| words(line)[..at].chars().count() <= PROMPT);
     if !start.is_empty()
@@ -40,7 +52,7 @@ pub fn tidy(screen: &str, said: &str) -> String {
     let mut all: Vec<String> = Vec::new();
     // Where the last line ended on the screen, as long as it can go on.
     let mut end = 0;
-    for line in lines.into_iter().filter(|it| !rule(it) && !took(it)) {
+    for line in lines.into_iter().filter(|it| !rule(it) && !took(it) && !it.trim_start().starts_with('\u{25a3}')) {
         let first = line.split_whitespace().next().map_or(0, |it| it.chars().count());
         let goes_on = line.starts_with("  ") && line.trim_start().starts_with(|it: char| it.is_alphanumeric() || it == '(');
         match all.last_mut() {
@@ -58,6 +70,22 @@ pub fn tidy(screen: &str, said: &str) -> String {
     all.join("\n").trim().to_owned()
 }
 
+/// What only a dialog says. A message typed into one would answer it, so when in doubt it is taken for one.
+const DIALOG: [&str; 12] = [
+    "(y/n)",
+    "[y/n]",
+    "press enter",
+    "enter to confirm",
+    "enter to continue",
+    "enter to select",
+    "enter confirm",
+    "\u{2191}/\u{2193}",
+    "to navigate",
+    "do you trust",
+    "trust this folder",
+    "esc to cancel",
+];
+
 /// Whether the screen seems to wait for a key and not for a message.
 pub fn asks(screen: &str) -> bool {
     let choice = |line: &str| {
@@ -65,7 +93,7 @@ pub fn asks(screen: &str) -> bool {
         line.starts_with("1.") || line.starts_with("1)")
     };
     let low = screen.to_lowercase();
-    screen.lines().any(choice) || ["(y/n)", "[y/n]", "press enter", "enter to confirm", "enter to continue"].iter().any(|it| low.contains(it))
+    screen.lines().any(choice) || DIALOG.iter().any(|it| low.contains(it))
 }
 
 #[cfg(test)]
@@ -77,12 +105,16 @@ mod tests {
         let screen = "banner\n› old\n• before\n› hello there\n• Hi, this line is as long as the screen\n  goes on.\n  Worked for 3s\n────────────\n› Ask anything\n────────────\n  model · folder";
         assert_eq!(tidy(screen, "hello there"), "Hi, this line is as long as the screen goes on.");
         assert_eq!(tidy("ready> hi\nyou said: hi", "hi"), "you said: hi");
+        let barred = "  \u{2503}  hi\n     mango\n     \u{25a3}  Build\n  \u{2503}\n  \u{2503}  model\n   /folder  commands";
+        assert_eq!(tidy(barred, "hi"), "mango");
+        assert_eq!(tidy("\u{2502} Trust?  \u{2502}", ""), "Trust?");
         assert_eq!(tidy("just text", ""), "just text");
     }
 
     #[test]
     fn a_question_is_seen() {
         assert!(asks("Trust this folder?\n› 1. Yes\n  2. No") && asks("Go on? [y/N]"));
+        assert!(asks("Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ navigate · enter confirm"));
         assert!(!asks("• Done in 1.5s\n› Ask anything"));
     }
 }
