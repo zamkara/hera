@@ -53,7 +53,9 @@ impl Fake {
             conversations: at.join("conversations"),
             services: at.join("services"),
             claude: claude.into(),
-            herdr: at.join("herdr"),
+            path: vec![at.join("bin")],
+            socket: at.join("hera.sock"),
+            program: env!("CARGO_BIN_EXE_hera").into(),
             server,
         };
         Ok(Self { desk, files, home })
@@ -65,8 +67,8 @@ impl Fake {
         fake.files.claude = fake.home.path().join("claude");
         // A link, not a copy: a file that was just written may still be "busy" when it is run.
         symlink(Path::new("tests/claude.sh").canonicalize()?, &fake.files.claude)?;
-        symlink(Path::new("tests/herdr.sh").canonicalize()?, &fake.files.herdr)?;
-        fs::write(fake.home.path().join("agents"), r#"{"result":{"agents":[]}}"#)?;
+        fs::create_dir(fake.home.path().join("bin"))?;
+        symlink(Path::new("tests/agent.sh").canonicalize()?, fake.home.path().join("bin/codex"))?;
         fake.start()?;
         Ok(fake)
     }

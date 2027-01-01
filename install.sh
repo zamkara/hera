@@ -59,7 +59,6 @@ main() {
   PATH=$into:$HOME/.local/bin:$PATH
   export PATH
   offer claude https://claude.ai/install.sh bash
-  offer herdr https://herdr.dev/install.sh sh
 
   if ! terminal; then
     say "Next: run hera setup"
@@ -78,7 +77,7 @@ main() {
     if yes "Keep Hera running after you log out (loginctl enable-linger)?"; then loginctl enable-linger; fi
   fi
 
-  if ! has claude && ! has herdr; then say "Hera needs Claude Code or herdr to have agents to talk to."; fi
+  if ! has claude; then say "Hera runs the agents you have installed: Claude Code, codex, opencode and others."; fi
   if has claude; then say "If you have not used Claude Code yet, run 'claude' once and log in."; fi
   case ":$PATH_BEFORE:" in *":$into:"*) ;; *) say "Add $into to your PATH." ;; esac
 }

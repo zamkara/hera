@@ -34,7 +34,7 @@ pub struct Claude {
 
 impl Claude {
     /// `hear` gets every line, and is asked from another thread.
-    pub fn start(program: &Path, topic: &Topic, hear: impl Fn(Said) + Send + 'static) -> Result<Self> {
+    pub fn start(program: &Path, topic: &Topic, surroundings: &[(&str, std::ffi::OsString)], hear: impl Fn(Said) + Send + 'static) -> Result<Self> {
         let mut command = Command::new(program);
         command.args(["--print", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]);
         // Without an answer to a question for permission nothing is done.
@@ -42,6 +42,7 @@ impl Claude {
         if let Some(session) = &topic.session {
             command.args(["--resume", session]);
         }
+        command.envs(surroundings.iter().map(|(name, value)| (name, value)));
         let mut child =
             command.current_dir(&topic.cwd).process_group(0).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let process = Arc::new(pidfd_open(Pid::from_child(&child), PidfdFlags::empty())?);

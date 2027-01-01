@@ -214,72 +214,109 @@ fn stopping_also_stops_what_was_started() -> Result<()> {
     Ok(())
 }
 
-/// An agent in the pretended herdr.
-fn agent(fake: &Fake, status: &str, seq: u64) -> Result<()> {
-    let agent = json!({ "pane_id": "w1:p1", "agent": "codex", "name": "helper", "cwd": "/x/pear", "agent_status": status, "state_change_seq": seq });
-    Ok(fs::write(fake.home.path().join("agents"), json!({ "result": { "agents": [agent] } }).to_string())?)
-}
+/// For a screen to come to rest.
+const LOOK: Duration = Duration::from_secs(15);
 
-fn herdr_was_told(fake: &Fake) -> String {
-    fs::read_to_string(fake.home.path().join("herdr-told")).unwrap_or_default()
+fn codex(fake: &Fake) -> i64 {
+    fake.writes(0, "/agent codex pear");
+    let topic = fake.sent("is starting")["message_thread_id"].as_i64().expect("a topic");
+    fake.sent_within("ready>", LOOK);
+    topic
 }
-
-const LOOK: Duration = Duration::from_secs(12);
 
 #[test]
-fn an_agent_of_herdr_is_shown_and_answered() -> Result<()> {
+fn an_agent_runs_in_a_terminal_of_hera() -> Result<()> {
     let fake = Fake::pretended()?;
-    agent(&fake, "idle", 1)?;
-    fake.writes(0, "/agents");
-    fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_AGENT), "helper"));
-    let topic = fake.sent("Showing")["message_thread_id"].as_i64().expect("a topic");
-    fake.sent_within("the screen", LOOK);
+    let topic = codex(&fake);
     fake.writes(topic, "--help me");
-    sleep(A_MOMENT);
-    assert!(herdr_was_told(&fake).contains("agent prompt w1:p1  --help me"));
+    fake.sent_within("you said: --help me", LOOK);
 
-    fake.forget();
-    agent(&fake, "blocked", 2)?;
-    let two = button(&fake.sent_within("callback_data", LOOK), "2");
-    fake.writes(topic, "yes please");
-    fake.sent(words::AGENT_WAITS);
+    fake.writes(topic, "menu");
+    let two = button(&fake.sent_within("2) no", LOOK), "2");
+    fake.presses_as(8, topic, &two);
     fake.presses_as(OWNER, topic, &two);
-    sleep(A_MOMENT);
-    assert!(herdr_was_told(&fake).contains("agent send-keys w1:p1 2"));
+    fake.sent_within("picked: 2", LOOK);
 
-    // It waits for something else now: the old button must not answer it.
-    agent(&fake, "blocked", 3)?;
+    // The screen has changed since: the old button must not press anything.
     fake.forget();
     fake.presses_as(OWNER, topic, &two);
     fake.sent(words::OLD);
-    assert_eq!(herdr_was_told(&fake).matches("send-keys").count(), 1);
 
-    // It was not opened by Hera, so it is not closed by Hera.
-    fake.writes(topic, "/close");
-    fake.sent(words::NOT_MINE);
-    assert!(!herdr_was_told(&fake).contains("pane close"));
+    fake.writes(topic, "/key nonsense");
+    fake.sent("ctrl+a to ctrl+z");
+    fake.writes(topic, "long");
+    fake.sent_within("line 120", LOOK);
+    fake.forget();
+    fake.writes(topic, "/up");
+    fake.sent("line 40");
+
+    fake.writes(topic, "bye");
+    fake.sent_within(words::AGENT_ENDED, LOOK);
+    fake.forget();
+    fake.writes(topic, "hello");
+    fake.sent(words::AGENT_ENDED);
+    assert_eq!(fake.told(), "", "a topic of an agent is not one for Claude");
     Ok(())
 }
 
 #[test]
-fn a_new_agent_is_started_in_a_pane_of_its_own_and_can_be_closed() -> Result<()> {
+fn an_agent_is_picked_with_buttons_and_stopped_with_all_it_started() -> Result<()> {
     let fake = Fake::pretended()?;
-    agent(&fake, "working", 1)?;
-    fake.writes(0, "/agent nonsense pear");
-    fake.sent("does not know");
+    fake.writes(0, "/agent");
+    fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_AGENT), "codex"));
+    fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_FOLDER), "pear"));
+    let topic = fake.sent("is starting")["message_thread_id"].as_i64().expect("a topic");
+    fake.sent_within("ready>", LOOK);
+    fake.writes(topic, "stay");
+    let note = fake.files.projects.join("pear/child");
+    while !fs::read_to_string(&note).is_ok_and(|it| it.ends_with('\n')) {
+        sleep(A_MOMENT);
+    }
+    let child = Path::new("/proc").join(fs::read_to_string(&note)?.trim());
+    assert!(child.exists());
+    fake.writes(topic, "/stop");
+    fake.sent(words::STOPPED_AGENT);
+    sleep(A_MOMENT);
+    assert!(!child.exists());
+    Ok(())
+}
+
+#[test]
+fn only_known_agents_in_folders_inside_projects_are_started() -> Result<()> {
+    let fake = Fake::pretended()?;
+    fake.writes(0, "/agent sh pear");
+    fake.sent("is not an installed agent");
+    fake.writes(0, "/agent gemini pear");
+    fake.sent("is not an installed agent");
     fake.writes(0, "/agent codex ../secret");
     fake.sent("There is no folder");
-    fake.writes(0, "/agent codex pear");
-    let topic = fake.sent("Showing")["message_thread_id"].as_i64().expect("a topic");
-    let told = herdr_was_told(&fake);
-    assert!(told.contains("--no-focus") && told.contains("--kind codex --pane w1:p1"));
-    // The first time the shell was not ready.
-    sleep(Duration::from_secs(2));
-    assert_eq!(herdr_was_told(&fake).matches("agent start").count(), 2);
-    fake.writes(topic, "/close");
-    fake.sent(words::CLOSED);
-    assert!(herdr_was_told(&fake).contains("pane close w1:p1"));
     assert!(fake.files.memory()?.agents.is_empty());
+    Ok(())
+}
+
+#[test]
+fn agents_reach_each_other_only_after_the_owner_allows_it() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let one = codex(&fake);
+    fake.forget();
+    let two = codex(&fake);
+    assert_ne!(one, two);
+
+    fake.writes(one, "peers");
+    fake.sent_within(&format!("{two}  codex · pear"), LOOK);
+    fake.forget();
+    fake.writes(one, &format!("tell {two} hello there"));
+    let allow = button(&fake.sent_within("wants to read and write", LOOK), "Allow");
+    fake.sent_within("has to allow", LOOK);
+    assert!(!fake.calls().iter().any(|it| it.1["text"].as_str().is_some_and(|it| it.starts_with("[from"))));
+    fake.presses_as(OWNER, one, &allow);
+    sleep(A_MOMENT);
+    fake.writes(one, &format!("tell {two} hello there"));
+    fake.sent_within(&format!("you said: [from codex · pear, agent {one}] hello there"), LOOK);
+
+    fake.forget();
+    fake.writes(one, &format!("peek {two}"));
+    fake.sent_within("you said: [from", LOOK);
     Ok(())
 }
 

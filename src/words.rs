@@ -1,14 +1,14 @@
 //! Everything Hera says herself.
-pub const HELP: &str = "One topic, one agent session.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent through herdr (codex, opencode, agy and more):\n/agents: pick a running agent\n/agent codex my-app: start a new one\n/screen: see its screen\n/key esc: press keys\n/close: close an agent that Hera started\n\n/list: sessions\n/stop: stop a Claude session, or detach an agent from this topic";
+pub const HELP: &str = "One topic, one agent.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent, in a terminal of Hera (codex, opencode, agy and more):\n/agent: pick the agent and the folder\n/agent codex my-app: start it at once\n/screen: see its screen\n/up: what stood above\n/key esc: press keys\n\n/list: sessions\n/stop: stop what runs in this topic";
 pub const COMMANDS: [(&str, &str); 9] = [
     ("new", "New Claude session"),
     ("resume", "Resume a Claude session"),
-    ("agents", "Agents in herdr"),
-    ("agent", "Start an agent: codex my-app"),
+    ("agent", "Start any agent: codex my-app"),
     ("screen", "Screen of the agent"),
-    ("close", "Close an agent Hera started"),
+    ("up", "What stood above it"),
+    ("key", "Press keys: esc, enter, ctrl+c"),
     ("list", "Sessions"),
-    ("stop", "Stop or detach this topic"),
+    ("stop", "Stop what runs in this topic"),
     ("help", "How to use"),
 ];
 pub const AWAKE: &str = "Hera is up.";
@@ -38,16 +38,23 @@ pub const GONE: &str = "No longer applies";
 pub const SEVERAL: &str = "You may choose several: write your answer, separated by commas.";
 pub const OWN: &str = "Pick one, or write your own answer.";
 pub const PICK_AGENT: &str = "Which agent?";
-pub const NO_AGENTS: &str = "No agent is running in herdr.";
-pub const AGENT_USAGE: &str = "Write the kind of agent and the folder, for example: /agent codex my-app";
-pub const NOT_AN_AGENT: &str = "This topic does not show a herdr agent.";
-pub const NOT_MINE: &str = "Hera did not start this agent, so I do not close it. /stop detaches it from this topic.";
-pub const DETACHED: &str = "Topic detached. The agent keeps running in herdr.";
-pub const CLOSED: &str = "Agent closed.";
-pub const AGENT_GONE: &str = "This agent is no longer in herdr.";
-pub const AGENT_WAITS: &str = "The agent is waiting for a choice. Use the buttons under its screen, or /key.";
-pub const NO_PICTURES_HERE: &str = "Agents in herdr can only take text.";
-pub const STARTING: &str = "Starting the agent, one moment...";
+pub const NO_AGENTS: &str = "None of the agents Hera knows is installed.";
+pub const UNKNOWN_ASKER: &str = "Hera does not know you as an agent.";
+pub const NO_SUCH_AGENT: &str = "There is no other agent with that number. See: hera agents";
+pub const NOT_YET: &str = "The owner has to allow this in Telegram. Try again after that.";
+pub const ENOUGH: &str = "Too many messages between agents. The owner has to write something first.";
+pub const SENT: &str = "Sent.";
+pub fn may_link(other: &str) -> String {
+    format!("This agent wants to read and write to {other}.\nA message to another agent can also answer a question on its screen.")
+}
+pub fn passed(name: &str, topic: i64, text: &str) -> String {
+    format!("[from {name}, agent {topic}] {text}")
+}
+pub const STOPPED_AGENT: &str = "Agent stopped.";
+pub const NOT_AN_AGENT: &str = "No agent runs in this topic.";
+pub const AGENT_ENDED: &str = "The agent has ended. /agent starts a new one.";
+pub const UNKNOWN_KEY: &str = "Keys: enter, esc, tab, shift+tab, space, backspace, up, down, left, right, ctrl+a to ctrl+z, or one character.";
+pub const NO_PICTURES_HERE: &str = "Agents in a terminal can only take text.";
 pub const EMPTY_SCREEN: &str = "(empty screen)";
 
 pub fn no_folder(name: &str) -> String {
@@ -72,8 +79,8 @@ pub fn answered(answer: &str) -> String {
     format!("Answer: {answer}")
 }
 pub fn no_kind(kind: &str) -> String {
-    format!("herdr does not know an agent \"{kind}\".")
+    format!("\"{kind}\" is not an installed agent that Hera knows.")
 }
-pub fn watching(name: &str) -> String {
-    format!("Showing {name}. Write here to send it a message.")
+pub fn started(name: &str) -> String {
+    format!("{name} is starting. Write here to send it a message.")
 }

@@ -23,17 +23,6 @@ pub struct Topic {
     pub session: Option<String>,
 }
 
-/// A topic that shows an agent in a pane of herdr.
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Watched {
-    pub pane: String,
-    pub kind: String,
-    /// The state that was last told.
-    pub seen: u64,
-    /// Only a pane Hera opened is ever closed by it.
-    pub mine: bool,
-}
-
 #[derive(Serialize, Deserialize, Default)]
 pub struct Memory {
     pub offset: i64,
@@ -42,8 +31,9 @@ pub struct Memory {
     pub heard: u64,
     /// By the number of the topic. Messages outside a topic have the number 0.
     pub topics: BTreeMap<i64, Topic>,
+    /// Topics that had an agent in a terminal. They end with Hera, but the topic is still not one for Claude.
     #[serde(default)]
-    pub agents: BTreeMap<i64, Watched>,
+    pub agents: BTreeMap<i64, String>,
 }
 
 #[derive(Clone)]
@@ -56,7 +46,11 @@ pub struct Files {
     pub conversations: PathBuf,
     pub services: PathBuf,
     pub claude: PathBuf,
-    pub herdr: PathBuf,
+    /// Where agents are looked for.
+    pub path: Vec<PathBuf>,
+    /// Where agents ask for each other, and the program they ask with.
+    pub socket: PathBuf,
+    pub program: PathBuf,
     pub server: String,
 }
 
@@ -70,7 +64,9 @@ impl Files {
             conversations: home.join(".claude/projects"),
             services: home.join(".config/systemd/user"),
             claude: "claude".into(),
-            herdr: "herdr".into(),
+            socket: home.join(".local/share/hera/hera.sock"),
+            program: env::current_exe()?,
+            path: env::var_os("PATH").map(|it| env::split_paths(&it).collect()).unwrap_or_default(),
             server: "https://api.telegram.org".into(),
         })
     }
