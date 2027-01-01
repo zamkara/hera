@@ -73,7 +73,7 @@ main() {
     "$into/hera" setup </dev/tty
     systemctl --user daemon-reload
     systemctl --user enable --now hera
-    say "Hera is running. Send /help to your bot."
+    say "Hera is running. Open your bot in Telegram and press Start."
     if yes "Keep Hera running after you log out (loginctl enable-linger)?"; then loginctl enable-linger; fi
   fi
 

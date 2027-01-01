@@ -1,4 +1,4 @@
-//! Asks for the token without showing it, finds out who the owner is, and writes the service.
+//! Asks for the token without showing it and for the owner, and writes the service.
 use crate::{
     Result,
     files::{Files, Settings, write},
@@ -7,10 +7,9 @@ use crate::{
 };
 use std::{
     env, fs,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    io::{self, Write},
+    time::{SystemTime, UNIX_EPOCH},
 };
-
-const WAIT: Duration = Duration::from_secs(5 * 60);
 
 pub fn run(files: &Files) -> Result<()> {
     let token = rpassword::prompt_password("Token from BotFather (not shown): ")?.trim().to_owned();
@@ -21,37 +20,58 @@ pub fn run(files: &Files) -> Result<()> {
             format!("@{} does not use topics yet. Turn them on in the settings of the bot in BotFather, then run this again.", me.username).into()
         );
     }
-    let code = format!("{:08}", getrandom::u64()? % 100_000_000);
-    println!("Open this link and press Start:\nhttps://t.me/{}?start={code}\n\nOr send this code to the bot: {code}", me.username);
-    let owner = claim(files, &telegram, &code)?;
-    write(&files.settings, &Settings { token, owner })?;
+    print!("Your Telegram username, like @name: ");
+    io::stdout().flush()?;
+    let mut typed = String::new();
+    io::stdin().read_line(&mut typed)?;
+    let (owner, username) = who(&typed)?;
+    write(&files.settings, &Settings { token, owner, username })?;
     fs::create_dir_all(&files.services)?;
     fs::write(files.services.join("hera.service"), service()?)?;
-    println!("Saved. Start it with:\nsystemctl --user daemon-reload && systemctl --user enable --now hera");
+    println!(
+        "Saved. Open https://t.me/{} and press Start.\nNot running yet? systemctl --user daemon-reload && systemctl --user enable --now hera",
+        me.username
+    );
     Ok(())
 }
 
-/// The owner is whoever sends the code that only this screen shows. Telegram does not tell who made a bot.
-pub fn claim(files: &Files, telegram: &Telegram, code: &str) -> Result<i64> {
-    let started = format!("/start {code}");
-    let (start, mut offset) = (Instant::now(), 0);
-    while start.elapsed() < WAIT {
+/// A username, or the number of the account for one that has none.
+fn who(typed: &str) -> Result<(i64, String)> {
+    let name = typed.trim().trim_start_matches('@');
+    if let Ok(number) = name.parse()
+        && number > 0
+    {
+        return Ok((number, String::new()));
+    }
+    if name.len() < 4 || !name.chars().all(|it| it.is_ascii_alphanumeric() || it == '_') {
+        return Err("That is not a Telegram username. It is in your Telegram settings; run this again.".into());
+    }
+    Ok((0, name.to_owned()))
+}
+
+/// Waits for the first message of the owner, known by username, and from then on by the number of the account, which
+/// nobody else can take over. Nobody else is answered.
+pub fn claim(files: &Files, telegram: &Telegram, settings: &mut Settings) -> Result<()> {
+    let mut offset = 0;
+    while settings.owner == 0 {
         for update in telegram.updates(offset)? {
             offset = update.update_id + 1;
             if let Some(message) = update.message
                 && message.chat.kind == "private"
-                && message.text.as_deref().map(str::trim).is_some_and(|it| it == code || it == started)
+                && message.from.and_then(|it| it.username).is_some_and(|it| it.eq_ignore_ascii_case(&settings.username))
             {
-                // Noted as read, or Hera would take the code for a first request.
+                // Noted as read, or Hera would take this first message for a request.
                 let mut memory = files.memory()?;
                 (memory.offset, memory.heard) = (offset, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
                 write(&files.memory, &memory)?;
-                telegram.send(message.chat.id, 0, words::OWNER, None)?;
-                return Ok(message.chat.id);
+                settings.owner = message.chat.id;
+                write(&files.settings, settings)?;
+                telegram.send(settings.owner, 0, words::OWNER, None)?;
+                break;
             }
         }
     }
-    Err("The code did not arrive. Run this again.".into())
+    Ok(())
 }
 
 /// Claude Code and what it starts are found the way they are in this terminal.
@@ -61,4 +81,16 @@ fn service() -> Result<String> {
         "[Unit]\nDescription=Coding agents from Telegram\n\n[Service]\nExecStart={}\nEnvironment=\"PATH={path}\"\nRestart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n",
         program.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::who;
+
+    #[test]
+    fn the_owner_is_named_or_numbered() {
+        assert_eq!(who(" @Some_name\n").ok(), Some((0, "Some_name".into())));
+        assert_eq!(who("123456").ok(), Some((123456, String::new())));
+        assert!(who("").is_err() && who("@a b c").is_err() && who("-100").is_err());
+    }
 }

@@ -154,7 +154,7 @@ fn an_earlier_session_can_be_taken_up() -> Result<()> {
 #[test]
 fn the_settings_can_only_be_read_by_this_account() -> Result<()> {
     let fake = Fake::pretended()?;
-    write(&fake.files.settings, &Settings { token: "1:x".into(), owner: OWNER })?;
+    write(&fake.files.settings, &Settings { token: "1:x".into(), owner: OWNER, username: String::new() })?;
     assert_eq!(fs::metadata(&fake.files.settings)?.permissions().mode() & 0o777, 0o600);
     Ok(())
 }
@@ -322,12 +322,17 @@ fn agents_reach_each_other_only_after_the_owner_allows_it() -> Result<()> {
 }
 
 #[test]
-fn pairing_answers_and_the_code_is_not_taken_for_a_request() -> Result<()> {
+fn the_first_message_of_the_named_owner_pairs_and_is_not_taken_for_a_request() -> Result<()> {
     let fake = Fake::new(Path::new("claude"))?;
     let telegram = Telegram::new(&fake.files.server, "token");
-    fake.writes(0, "/start 12345678");
-    assert_eq!(setup::claim(&fake.files, &telegram, "12345678")?, OWNER);
+    fake.named(8, "somebody_else", "/start");
+    fake.named(OWNER, "The_Owner", "/start");
+    let mut settings = Settings { token: "token".into(), owner: 0, username: "the_owner".into() };
+    setup::claim(&fake.files, &telegram, &mut settings)?;
+    assert_eq!(settings.owner, OWNER);
+    assert_eq!(fake.files.settings()?.map(|it| it.owner), Some(OWNER));
     fake.sent(words::OWNER);
+    assert!(!fake.calls().iter().any(|it| it.1["chat_id"] == 8), "others are not answered");
     fake.forget();
     fake.start()?;
     sleep(A_MOMENT);
