@@ -194,6 +194,27 @@ impl Telegram {
         Ok(self.call::<Message>("sendMessage", &with_topic(body, topic))?.message_id)
     }
 
+    /// The first line stands open, what follows is folded away until it is tapped. Of `open` lines at the end, such
+    /// as the choices of a question, none are folded.
+    pub fn folded(&self, chat: i64, topic: i64, text: &str, open: usize, buttons: Option<Value>) -> Result<i64> {
+        let text = short(text, PLAIN);
+        let from = text.find('\n').map_or(text.len(), |at| at + 1);
+        let from = from + (text[from..].len() - text[from..].trim_start_matches('\n').len());
+        let to = match open {
+            0 => text.len(),
+            _ => text.rmatch_indices('\n').nth(open - 1).map_or(0, |it| it.0),
+        };
+        let mut body = json!({ "chat_id": chat, "text": text, "link_preview_options": { "is_disabled": true } });
+        if to > from {
+            let units = |it: &str| it.encode_utf16().count();
+            body["entities"] = json!([{ "type": "expandable_blockquote", "offset": units(&text[..from]), "length": units(&text[from..to]) }]);
+        }
+        if let Some(rows) = buttons {
+            body["reply_markup"] = json!({ "inline_keyboard": rows });
+        }
+        Ok(self.call::<Message>("sendMessage", &with_topic(body, topic))?.message_id)
+    }
+
     /// The screen of an agent, as it is. Of a long one the end is what matters.
     pub fn screen(&self, chat: i64, topic: i64, text: &str, buttons: Option<Value>) -> Result<i64> {
         let skip = text.chars().count().saturating_sub(PLAIN);
