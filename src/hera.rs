@@ -8,7 +8,7 @@ use crate::{
     places::Earlier,
     telegram::{Message, Press, Telegram, Update, short},
     terminal::Terminal,
-    tidy::{asks, needs_login, tidy},
+    tidy::{asks, needs_login, tidy, trust},
     unique, words,
 };
 use serde_json::{Value, json};
@@ -143,6 +143,8 @@ struct Running {
     starting: Option<Instant>,
     /// The message with the screen. A newer one takes its place.
     shown: Option<i64>,
+    /// The question of trust was answered: once is enough.
+    trusted: bool,
     /// The agent that logs in here, when this is a login and no agent.
     login: Option<String>,
 }
@@ -151,7 +153,7 @@ impl Running {
     fn new(terminal: Terminal, name: String, login: Option<String>) -> Self {
         let starting = login.is_none().then(Instant::now);
         let (looked, sent, said, waiting) = Default::default();
-        Self { terminal, name, looked, sent, said, waiting, starting, shown: None, login }
+        Self { terminal, name, looked, sent, said, waiting, starting, shown: None, trusted: false, login }
     }
 }
 
@@ -645,6 +647,13 @@ impl Hera {
             } else if let Some(since) = running.starting {
                 let waited = since.elapsed() >= READY_WITHIN;
                 running.looked.clone_from(&now);
+                // The folder was picked by the owner, so the question whether it is trusted is answered.
+                if let Some(key) = trust(&now).filter(|_| still && !running.trusted) {
+                    running.terminal.press(&[&key])?;
+                    running.trusted = true;
+                    running.starting = Some(Instant::now());
+                    continue;
+                }
                 // A question is shown and waits for its answer: a message typed into it would answer it.
                 if (still || waited) && (asks(&now) || needs_login(&now)) {
                     if now != running.sent {

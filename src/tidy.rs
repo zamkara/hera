@@ -115,6 +115,29 @@ pub fn needs_login(screen: &str) -> bool {
     SAYS.iter().any(|it| screen.contains(it))
 }
 
+/// The key that answers yes, when an agent asks whether its folder is trusted. Only a yes that is already chosen,
+/// or has a letter of its own, is taken: anything else is for the owner.
+pub fn trust(screen: &str) -> Option<String> {
+    const ASKS: [&str; 7] =
+        ["do you trust", "trust this folder", "trust the files", "trust this workspace", "trust this directory", "folder trust", "workspace trust"];
+    let screen = screen.to_lowercase();
+    if !ASKS.iter().any(|it| screen.contains(it)) {
+        return None;
+    }
+    let yes = |it: &str| {
+        let it = it.trim_start_matches(|c: char| c.is_ascii_digit() || ".) ".contains(c));
+        it.starts_with("yes") || it.starts_with("trust")
+    };
+    screen.lines().find_map(|line| {
+        let line = line.trim_matches(|c: char| c.is_whitespace() || ('\u{2500}'..='\u{259f}').contains(&c));
+        if let Some(chosen) = line.strip_prefix(['\u{276f}', '\u{203a}', '>', '\u{25b6}', '\u{25b8}', '\u{25cf}', '\u{2192}']) {
+            return yes(chosen.trim_start()).then(|| "enter".to_owned());
+        }
+        let (key, what) = line.strip_prefix('[')?.split_once("] ")?;
+        (key.len() == 1 && yes(what)).then(|| key.to_owned())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{asks, tidy};
@@ -135,5 +158,14 @@ mod tests {
         assert!(asks("Trust this folder?\n› 1. Yes\n  2. No") && asks("Go on? [y/N]"));
         assert!(asks("Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n  ↑/↓ navigate · enter confirm"));
         assert!(!asks("• Done in 1.5s\n› Ask anything"));
+    }
+
+    #[test]
+    fn only_a_chosen_yes_answers_the_question_of_trust() {
+        use super::trust;
+        assert_eq!(trust("Do you trust this folder?\n\u{2502} \u{276f} 1. Yes, I trust it \u{2502}\n  2. No").as_deref(), Some("enter"));
+        assert_eq!(trust("Workspace Trust Required\n  [a] Trust this workspace\n  [q] Quit").as_deref(), Some("a"));
+        assert_eq!(trust("Do you trust this folder?\n  1. Yes\n> 2. No"), None);
+        assert_eq!(trust("Delete it all?\n> 1. Yes"), None);
     }
 }

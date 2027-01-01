@@ -480,6 +480,17 @@ fn an_agent_is_logged_in_from_the_chat() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn a_question_of_trust_is_answered_without_the_owner() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let note = fake.files.projects.join("pear/untrusted");
+    fs::write(&note, "")?;
+    fake.writes(0, "/agent codex pear");
+    fake.sent_within("is ready.", LOOK);
+    assert_eq!(fs::read_to_string(&note)?, "trusted\n");
+    Ok(())
+}
+
 /// With the real Claude Code, in an empty folder. Everything else here pretends.
 #[test]
 #[ignore = "uses the Claude account of this computer: cargo test -- --ignored"]

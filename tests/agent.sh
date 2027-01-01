@@ -7,6 +7,12 @@ if [ "$1" = login ]; then
   echo "got $code"
   exit
 fi
+if [ -e untrusted ]; then
+  printf 'Do you trust this folder?\n> 1. Yes\n  2. No\n'
+  IFS= read -r _
+  printf '\033[2J\033[H'
+  echo trusted >untrusted
+fi
 while true; do
   printf 'ready> '
   IFS= read -r line || exit
