@@ -128,6 +128,9 @@ pub fn answered(answer: &str) -> String {
 pub fn no_kind(kind: &str) -> String {
     format!("\"{kind}\" is not an installed agent that Hera knows.")
 }
+pub fn ready(name: &str) -> String {
+    format!("{name} is ready.")
+}
 pub fn started(name: &str) -> String {
     format!("{name} is starting. Write here to send it a message.")
 }
