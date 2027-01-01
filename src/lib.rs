@@ -7,6 +7,7 @@ pub mod places;
 pub mod setup;
 pub mod telegram;
 pub mod terminal;
+pub mod tidy;
 pub mod words;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

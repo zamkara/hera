@@ -22,7 +22,7 @@ Run the same command again to update. From source: `cargo install --git https://
 
 Hera is the terminal: it starts your agent, draws its screen and sends it to you, and types what you write. Nothing else has to be installed.
 
-- **codex, opencode, agy, gemini, copilot, cursor-agent, qwen, amp, aider, goose, crush and more** run in Hera's own terminals. You get the screen when it comes to rest, with buttons for keys.
+- **codex, opencode, agy, gemini, copilot, cursor-agent, qwen, amp, aider, goose, crush and more** run in Hera's own terminals. You chat with it: when it comes to rest you get what it answered, without its borders and input box. Buttons for keys appear only when it asks something; `/screen` shows the screen as drawn, with the keys.
 - **Claude Code** is also spoken to directly with `/new` and `/resume`: answers as formatted text, Allow and Deny buttons for permissions, and its questions as buttons.
 
 Name more agents in `~/.config/hera/agents`, one program name in a line.

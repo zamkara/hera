@@ -55,9 +55,9 @@ pub fn resume(kind: &str) -> Option<&'static [&'static str]> {
         _ => None,
     }
 }
-/// Narrow enough to read on a phone, tall enough to hold an answer.
-const COLUMNS: u16 = 80;
-const ROWS: u16 = 50;
+/// As wide as a phone shows, tall enough to hold an answer.
+const COLUMNS: u16 = 44;
+const ROWS: u16 = 100;
 const HISTORY: usize = 2000;
 /// An agent takes what comes at once for a paste, where enter is a new line. So enter follows a moment later.
 const BEFORE_ENTER: Duration = Duration::from_millis(300);

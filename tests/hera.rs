@@ -221,7 +221,7 @@ const LOOK: Duration = Duration::from_secs(15);
 fn codex(fake: &Fake) -> i64 {
     fake.writes(0, "/agent codex pear");
     let topic = fake.sent("is starting")["message_thread_id"].as_i64().expect("a topic");
-    fake.sent_within("ready>", LOOK);
+    fake.sent_within("is ready.", LOOK);
     topic
 }
 
@@ -267,7 +267,7 @@ fn an_agent_is_picked_with_buttons_and_stopped_with_all_it_started() -> Result<(
     fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_AGENT), "codex"));
     fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_FOLDER), "pear"));
     let topic = fake.sent("is starting")["message_thread_id"].as_i64().expect("a topic");
-    fake.sent_within("ready>", LOOK);
+    fake.sent_within("is ready.", LOOK);
     fake.writes(topic, "stay");
     let note = fake.files.projects.join("pear/child");
     while !fs::read_to_string(&note).is_ok_and(|it| it.ends_with('\n')) {
@@ -346,16 +346,15 @@ fn an_ended_agent_is_started_again_and_old_messages_are_taken_away() -> Result<(
     let topic = codex(&fake);
     fake.writes(topic, "hello");
     fake.sent_within("you said: hello", LOOK);
-    // The screen before it is gone.
-    sleep(A_MOMENT);
-    assert!(fake.calls().iter().any(|it| it.0 == "deletemessage"));
+    let answer = fake.sent("you said: hello");
+    assert!(answer["reply_markup"].is_null(), "no buttons under an answer");
 
     fake.writes(topic, "bye");
     let fresh = button(&fake.sent_within(words::AGENT_ENDED, LOOK), words::FRESH);
     fake.forget();
     fake.presses_as(OWNER, topic, &fresh);
     fake.sent_within(words::STARTED_AGAIN, LOOK);
-    fake.sent_within("ready>", LOOK);
+    fake.sent_within("is ready.", LOOK);
     sleep(A_MOMENT);
     assert!(fake.calls().iter().any(|it| it.0 == "deletemessage"), "the question goes away");
     Ok(())
@@ -441,6 +440,16 @@ fn a_session_can_be_allowed_for_good_and_set_up_from_its_topic() -> Result<()> {
 
     fake.writes(0, "/model opus");
     fake.sent(words::CLAUDE_ONLY);
+    Ok(())
+}
+
+#[test]
+fn what_is_written_while_an_agent_starts_is_not_lost() -> Result<()> {
+    let fake = Fake::pretended()?;
+    fake.writes(0, "/agent codex pear");
+    let topic = fake.sent("is starting")["message_thread_id"].as_i64().expect("a topic");
+    fake.writes(topic, "too early");
+    fake.sent_within("you said: too early", LOOK);
     Ok(())
 }
 

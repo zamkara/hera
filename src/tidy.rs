@@ -1,0 +1,88 @@
+//! An agent draws for a wide desk. In a chat only what it had to say since the last message is of use.
+
+/// A line that only draws: a border, or a picture in dots.
+fn rule(line: &str) -> bool {
+    let line = line.trim();
+    let dots = !line.is_empty() && line.chars().all(|it| matches!(it, '\u{2800}'..='\u{28ff}' | ' '));
+    dots || line.chars().count() >= 8 && line.chars().all(|it| matches!(it, '\u{2500}'..='\u{259f}' | ' '))
+}
+
+/// The longest a prompt before the echo of a message is, such as `› `.
+const PROMPT: usize = 7;
+/// From this length on a line was broken because the next word did not fit.
+const FULL: usize = 40;
+
+/// What the agent had to say, as a message: without borders, the input box and what stands under it, the echo of what
+/// was asked and how long it took, and with the lines of a paragraph joined again.
+pub fn tidy(screen: &str, said: &str) -> String {
+    let mut lines: Vec<&str> = screen.lines().collect();
+    let border = |line: &str| rule(line) && line.trim().starts_with(|it: char| !('\u{2800}'..='\u{28ff}').contains(&it));
+    let rules: Vec<usize> = (0..lines.len()).filter(|&at| border(lines[at])).collect();
+    // The box to type in is between the last two borders, close to the bottom.
+    if let [.., top, _] = rules[..]
+        && lines.len() - top <= 12
+        && top > 0
+    {
+        lines.truncate(top);
+    }
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = words(said);
+    let start: String = said.chars().take(20).collect();
+    let echo = |line: &str| words(line).find(&start).is_some_and(|at| words(line)[..at].chars().count() <= PROMPT);
+    if !start.is_empty()
+        && let Some(at) = lines.iter().rposition(|it| echo(it))
+    {
+        lines.drain(..=at);
+        let more = lines.iter().take_while(|it| !it.trim().is_empty() && said.contains(&words(it))).count();
+        lines.drain(..more);
+    }
+    let took = |line: &str| line.trim_start_matches(|it: char| !it.is_alphanumeric()).starts_with("Worked for ");
+    let mut all: Vec<String> = Vec::new();
+    // Where the last line ended on the screen, as long as it can go on.
+    let mut end = 0;
+    for line in lines.into_iter().filter(|it| !rule(it) && !took(it)) {
+        let first = line.split_whitespace().next().map_or(0, |it| it.chars().count());
+        let goes_on = line.starts_with("  ") && line.trim_start().starts_with(|it: char| it.is_alphanumeric() || it == '(');
+        match all.last_mut() {
+            Some(last) if goes_on && end + 1 + first >= FULL => {
+                last.push(' ');
+                last.push_str(line.trim());
+            }
+            _ => {
+                let plain = line.strip_prefix("\u{2022} ").or_else(|| line.strip_prefix("\u{25cf} ")).unwrap_or(line);
+                all.push(plain.strip_prefix("  ").unwrap_or(plain).to_owned());
+            }
+        }
+        end = line.chars().count();
+    }
+    all.join("\n").trim().to_owned()
+}
+
+/// Whether the screen seems to wait for a key and not for a message.
+pub fn asks(screen: &str) -> bool {
+    let choice = |line: &str| {
+        let line = line.trim_start_matches(|it: char| !it.is_alphanumeric() && it != '(' && it != '[');
+        line.starts_with("1.") || line.starts_with("1)")
+    };
+    let low = screen.to_lowercase();
+    screen.lines().any(choice) || ["(y/n)", "[y/n]", "press enter", "enter to confirm", "enter to continue"].iter().any(|it| low.contains(it))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{asks, tidy};
+
+    #[test]
+    fn only_the_answer_is_left() {
+        let screen = "banner\n› old\n• before\n› hello there\n• Hi, this line is as long as the screen\n  goes on.\n  Worked for 3s\n────────────\n› Ask anything\n────────────\n  model · folder";
+        assert_eq!(tidy(screen, "hello there"), "Hi, this line is as long as the screen goes on.");
+        assert_eq!(tidy("ready> hi\nyou said: hi", "hi"), "you said: hi");
+        assert_eq!(tidy("just text", ""), "just text");
+    }
+
+    #[test]
+    fn a_question_is_seen() {
+        assert!(asks("Trust this folder?\n› 1. Yes\n  2. No") && asks("Go on? [y/N]"));
+        assert!(!asks("• Done in 1.5s\n› Ask anything"));
+    }
+}

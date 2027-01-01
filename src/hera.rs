@@ -8,6 +8,7 @@ use crate::{
     places::Earlier,
     telegram::{Message, Press, Telegram, Update, short},
     terminal::Terminal,
+    tidy::{asks, tidy},
     unique, words,
 };
 use serde_json::{Value, json};
@@ -26,6 +27,8 @@ const PAGE: usize = 8;
 const TICK: Duration = Duration::from_secs(3);
 /// Agents in terminals at the same time.
 const MOST_TERMINALS: usize = 8;
+/// An agent that never stops drawing is written to after this time.
+const READY_WITHIN: Duration = Duration::from_secs(20);
 /// Messages between agents until the owner writes again, so that two of them cannot talk on for ever.
 const MOST_PASSED: usize = 20;
 /// How long a passing notice stays.
@@ -124,6 +127,11 @@ struct Running {
     /// The screen at the last look, and the one that was last sent.
     looked: String,
     sent: String,
+    /// What the owner wrote last.
+    said: String,
+    /// What was written before the agent was there to read it, and since when it starts.
+    waiting: Vec<String>,
+    starting: Option<Instant>,
     /// The message with the screen. A newer one takes its place.
     shown: Option<i64>,
 }
@@ -355,8 +363,17 @@ impl Hera {
                 Some((id, name)) => self.hand_over(topic, id, &name, text)?,
                 None => text.to_owned(),
             };
-            return match self.terminals.get(&topic) {
-                Some(running) => running.terminal.say(&text),
+            return match self.terminals.get_mut(&topic) {
+                Some(running) => {
+                    running.said.clone_from(&text);
+                    running.shown = None;
+                    if running.starting.is_some() {
+                        running.waiting.push(text);
+                        Ok(())
+                    } else {
+                        running.terminal.say(&text)
+                    }
+                }
                 None => self.offer_restart(topic),
             };
         }
@@ -535,7 +552,19 @@ impl Hera {
         let name = self.memory.agents.get(&topic).cloned().unwrap_or_default();
         let surroundings = link::surroundings(&self.files.socket, &self.files.program, topic);
         let terminal = Terminal::start(&program, arguments, &cwd, &surroundings)?;
-        self.terminals.insert(topic, Running { terminal, name, looked: String::new(), sent: String::new(), shown: None });
+        self.terminals.insert(
+            topic,
+            Running {
+                terminal,
+                name,
+                looked: String::new(),
+                sent: String::new(),
+                said: String::new(),
+                waiting: Vec::new(),
+                starting: Some(Instant::now()),
+                shown: None,
+            },
+        );
         Ok(())
     }
 
@@ -551,22 +580,38 @@ impl Hera {
     fn show(&mut self, topic: i64, up: usize) -> Result<()> {
         let Some(running) = self.terminals.get(&topic) else { return self.tell(topic, words::NOT_AN_AGENT) };
         let text = running.terminal.screen(up);
-        self.screen(topic, text)
+        self.screen(topic, text, true)
     }
 
-    /// The screen, with keys under it. Only the newest screen of a topic has working ones.
-    fn screen(&mut self, topic: i64, text: String) -> Result<()> {
-        let text = if text.is_empty() { words::EMPTY_SCREEN.to_owned() } else { text };
+    /// What came by itself is sent as a message, and `/screen` as it is drawn. Keys are under what seems to wait for
+    /// one, and under a screen that was asked for.
+    fn screen(&mut self, topic: i64, screen: String, as_drawn: bool) -> Result<()> {
+        let said = self.terminals.get(&topic).map(|it| it.said.clone()).unwrap_or_default();
+        let shown = if as_drawn { screen.clone() } else { tidy(&screen, &said) };
+        let keys = as_drawn || asks(&screen);
+        if shown.trim().is_empty() && !keys {
+            return Ok(());
+        }
+        let shown = if shown.trim().is_empty() { words::EMPTY_SCREEN.to_owned() } else { shown };
         self.drop_keys(topic);
         let name = unique()?;
-        let labels: Vec<String> = KEYS.iter().flat_map(|row| row.iter()).map(|it| (*it).to_owned()).collect();
-        let mut buttons = labels.iter().enumerate().map(|(index, key)| json!({ "text": key, "callback_data": format!("{name}:{index}") }));
-        let rows: Vec<Vec<Value>> = KEYS.iter().map(|row| buttons.by_ref().take(row.len()).collect()).collect();
-        let message = self.telegram.screen(self.owner, topic, &text, Some(rows.into()))?;
-        if let Some(old) = self.terminals.get_mut(&topic).and_then(|it| it.shown.replace(message)) {
-            self.delete(old);
+        let rows = keys.then(|| keypad(&name));
+        let message = if as_drawn {
+            self.telegram.screen(self.owner, topic, &shown, rows)?
+        } else {
+            // Of a long one the end is what matters.
+            let skip = shown.chars().count().saturating_sub(SHOWN);
+            let message = self.telegram.send(self.owner, topic, &shown.chars().skip(skip).collect::<String>(), rows)?;
+            // While the agent adds to one answer, it stays one message.
+            if let Some(old) = self.terminals.get_mut(&topic).and_then(|it| it.shown.replace(message)) {
+                self.delete(old);
+            }
+            message
+        };
+        if keys {
+            let labels = KEYS.iter().flat_map(|row| row.iter()).map(|it| (*it).to_owned()).collect();
+            self.choices.push(Choice { name, topic, message, text: screen, labels, about: About::Keys });
         }
-        self.choices.push(Choice { name, topic, message, text, labels, about: About::Keys });
         Ok(())
     }
 
@@ -576,21 +621,49 @@ impl Hera {
 
     /// Sends the screens that came to rest, and says which agents ended.
     fn watch(&mut self) -> Result<()> {
-        let (mut rested, mut ended) = (Vec::new(), Vec::new());
+        let (mut rested, mut ended, mut ready) = (Vec::new(), Vec::new(), Vec::new());
         for (&topic, running) in &mut self.terminals {
             let now = running.terminal.screen(0);
+            let still = !now.is_empty() && now == running.looked;
             if running.terminal.ended() {
                 ended.push((topic, now));
+            } else if let Some(since) = running.starting {
+                let waited = since.elapsed() >= READY_WITHIN;
+                running.looked.clone_from(&now);
+                // A question is shown and waits for its answer: a message typed into it would answer it.
+                if (still || waited) && asks(&now) {
+                    if now != running.sent {
+                        running.sent.clone_from(&now);
+                        rested.push((topic, now));
+                    }
+                } else if still || waited {
+                    running.starting = None;
+                    running.sent = now;
+                    ready.push((topic, std::mem::take(&mut running.waiting)));
+                } else {
+                    self.telegram.typing(self.owner, topic)?;
+                }
             } else if now != running.looked {
                 running.looked = now;
                 self.telegram.typing(self.owner, topic)?;
-            } else if !now.is_empty() && now != running.sent {
+            } else if still && now != running.sent {
                 running.sent.clone_from(&now);
                 rested.push((topic, now));
             }
         }
+        for (topic, waiting) in ready {
+            if waiting.is_empty() {
+                let name = self.terminals.get(&topic).map(|it| it.name.clone()).unwrap_or_default();
+                self.flash(topic, &words::ready(&name))?;
+            } else if let Some(running) = self.terminals.get_mut(&topic) {
+                // The screen with the answer follows.
+                running.sent.clear();
+                running.terminal.say(&waiting.join("\n"))?;
+                running.said = waiting.join("\n");
+            }
+        }
         for (topic, text) in rested {
-            self.screen(topic, text)?;
+            self.screen(topic, text, false)?;
         }
         for (topic, last) in ended {
             self.terminals.remove(&topic);
@@ -967,6 +1040,22 @@ impl Hera {
 
 /// The keys under a screen.
 const KEYS: [&[&str]; 2] = [&["1", "2", "3", "y", "n"], &["up", "down", "enter", "esc"]];
+
+fn keypad(name: &str) -> Value {
+    let mut index = 0;
+    let rows: Vec<Vec<Value>> = KEYS
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|key| {
+                    index += 1;
+                    json!({ "text": key, "callback_data": format!("{name}:{}", index - 1) })
+                })
+                .collect()
+        })
+        .collect();
+    rows.into()
+}
 
 /// What Claude hears. It is the only thing here that is not for the owner.
 const DENIED: &str = "The owner refused this, or did not answer. Do not try to reach the same thing another way.";
