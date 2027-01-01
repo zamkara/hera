@@ -12,7 +12,7 @@ Hera runs on your own computer as a background service. It connects out to Teleg
 curl -fsSL https://raw.githubusercontent.com/zamkara/hera/main/install.sh | sh
 ```
 
-The script downloads the [latest release](https://github.com/zamkara/hera/releases/latest), checks it against its checksum and puts it in `~/.local/bin`. It creates `~/Projects`, offers to install [Claude Code](https://code.claude.com/docs) with its official installer if it is missing, walks you through creating the bot, pairs it with your account when you press Start on the link it shows, and starts the service. Read [`install.sh`](install.sh) first if you like.
+The script downloads the [latest release](https://github.com/zamkara/hera/releases/latest), checks it against its checksum and puts it in `~/.local/bin`. It creates `~/Projects`, offers to install [Claude Code](https://code.claude.com/docs) with its official installer if it is missing, walks you through creating the bot, asks for its token and your Telegram username, and starts the service. Then open the bot and press Start: Hera answers that account and nobody else. Read [`install.sh`](install.sh) first if you like.
 
 You need Linux (x86_64 or aarch64) with systemd, and a Telegram account. Nothing else: Hera runs the agents itself.
 

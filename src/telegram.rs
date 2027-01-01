@@ -19,6 +19,7 @@ const BETWEEN: Duration = Duration::from_secs(5);
 #[derive(Deserialize)]
 pub struct Person {
     pub id: i64,
+    pub username: Option<String>,
 }
 
 #[derive(Deserialize)]

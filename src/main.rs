@@ -32,9 +32,11 @@ fn run() -> Result<()> {
     let files = Files::of_this_computer()?;
     match command.as_deref() {
         None => {
-            let settings = files.settings()?.ok_or("Hera is not set up yet. Run: hera setup")?;
+            let mut settings = files.settings()?.ok_or("Hera is not set up yet. Run: hera setup")?;
             let (events, inbox) = mpsc::channel();
-            Hera::start(Telegram::new(&files.server, &settings.token), settings.owner, files, events)?.run(&inbox)
+            let telegram = Telegram::new(&files.server, &settings.token);
+            setup::claim(&files, &telegram, &mut settings)?;
+            Hera::start(telegram, settings.owner, files, events)?.run(&inbox)
         }
         Some("setup") => setup::run(&files),
         Some(_) => Err("Unknown command. Try: hera help".into()),

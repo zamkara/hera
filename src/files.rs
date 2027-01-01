@@ -13,7 +13,11 @@ use std::{
 #[derive(Serialize, Deserialize)]
 pub struct Settings {
     pub token: String,
+    /// The account that is answered. 0 until the owner has written for the first time.
     pub owner: i64,
+    /// Who that first message has to come from.
+    #[serde(default)]
+    pub username: String,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

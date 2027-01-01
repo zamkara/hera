@@ -96,6 +96,12 @@ impl Fake {
         self.update(json!({ "message": message }));
     }
 
+    /// A private message from somebody with a username.
+    pub fn named(&self, from: i64, username: &str, text: &str) {
+        let person = json!({ "id": from, "username": username });
+        self.update(json!({ "message": { "message_id": 1, "from": person, "chat": { "id": from, "type": "private" }, "text": text } }));
+    }
+
     pub fn writes(&self, topic: i64, text: &str) {
         self.writes_as(OWNER, topic, text);
     }
