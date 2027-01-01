@@ -11,6 +11,7 @@ pub const COMMANDS: [(&str, &str); 9] = [
     ("stop", "Stop what runs in this topic"),
     ("help", "How to use"),
 ];
+pub const OWNER: &str = "Paired. Only this account is answered from now on. Send /help to begin.";
 pub const AWAKE: &str = "Hera is up.";
 pub const PICK_FOLDER: &str = "In which folder?";
 pub const BELOW: &str = "Pick in the newer message below.";

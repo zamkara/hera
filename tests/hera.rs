@@ -4,7 +4,8 @@ use fake::{Fake, OWNER, button};
 use hera::{
     Result,
     files::{Settings, write},
-    telegram::parts,
+    setup,
+    telegram::{Telegram, parts},
     words,
 };
 use serde_json::json;
@@ -317,6 +318,20 @@ fn agents_reach_each_other_only_after_the_owner_allows_it() -> Result<()> {
     fake.forget();
     fake.writes(one, &format!("peek {two}"));
     fake.sent_within("you said: [from", LOOK);
+    Ok(())
+}
+
+#[test]
+fn pairing_answers_and_the_code_is_not_taken_for_a_request() -> Result<()> {
+    let fake = Fake::new(Path::new("claude"))?;
+    let telegram = Telegram::new(&fake.files.server, "token");
+    fake.writes(0, "/start 12345678");
+    assert_eq!(setup::claim(&fake.files, &telegram, "12345678")?, OWNER);
+    fake.sent(words::OWNER);
+    fake.forget();
+    fake.start()?;
+    sleep(A_MOMENT);
+    assert!(!fake.calls().iter().any(|it| it.0 == "sendmessage" || it.0 == "createforumtopic"));
     Ok(())
 }
 
