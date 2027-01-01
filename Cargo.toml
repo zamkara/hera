@@ -14,7 +14,7 @@ rpassword = "8"
 rustix = { version = "1", features = ["process"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+ureq = { version = "3", default-features = false, features = ["json", "multipart", "rustls"] }
 vt100 = "0.18.1"
 
 [dev-dependencies]

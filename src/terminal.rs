@@ -15,8 +15,8 @@ use std::{
     time::Duration,
 };
 
-/// The agents Hera knows by name. Only those that are installed are offered.
-pub const KINDS: [&str; 18] = [
+/// The agents Hera knows by name. Only those that are installed are offered, and you can name more yourself.
+pub const KINDS: [&str; 28] = [
     "claude",
     "codex",
     "opencode",
@@ -30,12 +30,31 @@ pub const KINDS: [&str; 18] = [
     "goose",
     "crush",
     "pi",
+    "omp",
     "kimi",
     "grok",
     "droid",
     "kiro-cli",
     "cline",
+    "hermes",
+    "kilo",
+    "qodercli",
+    "letta",
+    "mastracode",
+    "devin",
+    "muse",
+    "maki",
+    "openhands",
 ];
+
+/// What makes an agent take up its last conversation of the folder again, for those where this is known.
+pub fn resume(kind: &str) -> Option<&'static [&'static str]> {
+    match kind {
+        "codex" => Some(&["resume", "--last"]),
+        "claude" | "opencode" | "agy" | "copilot" | "cursor-agent" | "pi" | "grok" | "hermes" => Some(&["--continue"]),
+        _ => None,
+    }
+}
 /// Narrow enough to read on a phone, tall enough to hold an answer.
 const COLUMNS: u16 = 80;
 const ROWS: u16 = 50;
@@ -53,6 +72,11 @@ fn bytes(key: &str) -> Option<Vec<u8>> {
         "shift+tab" => b"\x1b[Z",
         "space" => b" ",
         "backspace" => b"\x7f",
+        "delete" => b"\x1b[3~",
+        "home" => b"\x1b[H",
+        "end" => b"\x1b[F",
+        "pageup" => b"\x1b[5~",
+        "pagedown" => b"\x1b[6~",
         "up" => b"\x1b[A",
         "down" => b"\x1b[B",
         "right" => b"\x1b[C",
@@ -86,9 +110,20 @@ pub struct Terminal {
 }
 
 impl Files {
+    /// The known agents and the ones you named. A name is the name of a program, never a path.
+    pub fn kinds(&self) -> Vec<String> {
+        let more = std::fs::read_to_string(&self.more).unwrap_or_default();
+        let named =
+            |it: &&str| !it.is_empty() && !it.starts_with(['.', '-', '#']) && it.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        let mut all: Vec<String> = KINDS.iter().map(|it| (*it).to_owned()).collect();
+        let more: Vec<_> = more.lines().map(str::trim).filter(named).filter(|it| !KINDS.contains(it)).map(str::to_owned).collect();
+        all.extend(more);
+        all
+    }
+
     /// Where an agent is installed, if it is one Hera knows.
     pub fn installed(&self, kind: &str) -> Option<PathBuf> {
-        KINDS.contains(&kind).then(|| self.path.iter().map(|it| it.join(kind)).find(|it| it.is_file())).flatten()
+        self.kinds().iter().any(|it| it == kind).then(|| self.path.iter().map(|it| it.join(kind)).find(|it| it.is_file())).flatten()
     }
 }
 

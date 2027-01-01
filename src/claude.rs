@@ -38,7 +38,16 @@ impl Claude {
         let mut command = Command::new(program);
         command.args(["--print", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose"]);
         // Without an answer to a question for permission nothing is done.
-        command.args(["--permission-prompt-tool", "stdio", "--permission-mode", "default"]);
+        let mode = topic.mode.as_deref().unwrap_or("default");
+        command.args(["--permission-prompt-tool", "stdio", "--permission-mode", mode]);
+        if mode == "bypassPermissions" {
+            command.arg("--allow-dangerously-skip-permissions");
+        }
+        for (option, value) in [("--model", &topic.model), ("--effort", &topic.effort)] {
+            if let Some(value) = value {
+                command.args([option, value]);
+            }
+        }
         if let Some(session) = &topic.session {
             command.args(["--resume", session]);
         }
@@ -66,6 +75,11 @@ impl Claude {
 
     pub fn allow(&self, request: &str, input: &Value) -> Result<()> {
         self.answer(request, json!({ "behavior": "allow", "updatedInput": input }))
+    }
+
+    /// Allowed, and not asked again the way Claude Code itself proposed.
+    pub fn allow_always(&self, request: &str, input: &Value, rules: &Value) -> Result<()> {
+        self.answer(request, json!({ "behavior": "allow", "updatedInput": input, "updatedPermissions": rules }))
     }
 
     pub fn deny(&self, request: &str, why: &str) -> Result<()> {

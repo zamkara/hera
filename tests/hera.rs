@@ -340,6 +340,110 @@ fn the_first_message_of_the_named_owner_pairs_and_is_not_taken_for_a_request() -
     Ok(())
 }
 
+#[test]
+fn an_ended_agent_is_started_again_and_old_messages_are_taken_away() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let topic = codex(&fake);
+    fake.writes(topic, "hello");
+    fake.sent_within("you said: hello", LOOK);
+    // The screen before it is gone.
+    sleep(A_MOMENT);
+    assert!(fake.calls().iter().any(|it| it.0 == "deletemessage"));
+
+    fake.writes(topic, "bye");
+    let fresh = button(&fake.sent_within(words::AGENT_ENDED, LOOK), words::FRESH);
+    fake.forget();
+    fake.presses_as(OWNER, topic, &fresh);
+    fake.sent_within(words::STARTED_AGAIN, LOOK);
+    fake.sent_within("ready>", LOOK);
+    sleep(A_MOMENT);
+    assert!(fake.calls().iter().any(|it| it.0 == "deletemessage"), "the question goes away");
+    Ok(())
+}
+
+#[test]
+fn files_go_to_an_agent_and_come_back_but_only_from_its_folder() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let topic = codex(&fake);
+    let folder = fake.files.projects.join("pear");
+    fake.sends(topic, "../../.bad name.txt", "look");
+    fake.sent_within("you said: look [file: .hera-inbox/", LOOK);
+    let kept: Vec<_> = fs::read_dir(folder.join(".hera-inbox"))?.flatten().map(|it| it.file_name().into_string()).collect();
+    assert_eq!(kept.len(), 2, "the file and .gitignore: {kept:?}");
+
+    fs::write(folder.join("notes.md"), "the notes")?;
+    fake.writes(topic, "/get notes.md");
+    fake.sent("the notes");
+    fs::write(fake.home.path().join("private.txt"), "not yours")?;
+    std::os::unix::fs::symlink(fake.home.path().join("private.txt"), folder.join("way-out"))?;
+    for name in ["way-out", "../../private.txt", "/etc/hostname", "."] {
+        fake.forget();
+        fake.writes(topic, &format!("/get {name}"));
+        fake.sent(words::NO_FILE);
+        assert!(!fake.calls().iter().any(|it| it.0 == "senddocument"), "{name}");
+    }
+
+    fake.writes(0, "/folder ../x");
+    fake.sent(words::FOLDER_USAGE);
+    fake.writes(0, "/folder fig");
+    fake.sent("Folder fig is made");
+    assert!(fake.files.projects.join("fig").is_dir());
+    Ok(())
+}
+
+#[test]
+fn more_agents_can_be_named() -> Result<()> {
+    let fake = Fake::pretended()?;
+    std::os::unix::fs::symlink(Path::new("tests/agent.sh").canonicalize()?, fake.home.path().join("bin/my-agent"))?;
+    assert!(fake.files.installed("my-agent").is_none());
+    fs::write(&fake.files.more, "# mine\n../sh\nmy-agent\n")?;
+    assert!(fake.files.installed("my-agent").is_some());
+    assert!(!fake.files.kinds().iter().any(|it| it.contains('/') || it.starts_with('#')));
+    Ok(())
+}
+
+#[test]
+fn an_update_says_when_there_is_nothing_newer() -> Result<()> {
+    let fake = Fake::pretended()?;
+    fake.writes(0, "/update");
+    fake.sent_within(words::NEWEST, LOOK);
+    assert!(fake.files.memory()?.updated.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_session_can_be_allowed_for_good_and_set_up_from_its_topic() -> Result<()> {
+    let fake = Fake::pretended()?;
+    let topic = fake.pear();
+    fake.writes(topic, "edit it");
+    let asked = fake.sent("Always allow would add");
+    assert!(asked.to_string().contains("ls:*"));
+    fake.presses_as(OWNER, topic, &button(&asked, words::ALWAYS));
+    fake.sent("It is done.");
+    assert!(fake.told().contains("updatedPermissions"));
+
+    fake.writes(topic, "/model");
+    fake.presses_as(OWNER, topic, &button(&fake.sent("The model is default"), "opus"));
+    fake.sent("The model is opus from your next message.");
+    fake.writes(topic, "/effort high");
+    fake.sent("The effort is high");
+    fake.writes(topic, "/mode nonsense");
+    fake.sent("is not one of");
+    fake.writes(topic, "/mode plan");
+    fake.sent("The mode is plan");
+    fake.forget();
+    fake.writes(topic, "hello again");
+    fake.sent("Hello.");
+    let started = fs::read_to_string(fake.home.path().join("started"))?;
+    let last = started.lines().last().unwrap_or_default();
+    assert!(last.contains("--permission-mode plan") && last.contains("--model opus") && last.contains("--effort high"), "{last}");
+    assert!(last.contains("--resume s-1") && !last.contains("dangerously"), "{last}");
+
+    fake.writes(0, "/model opus");
+    fake.sent(words::CLAUDE_ONLY);
+    Ok(())
+}
+
 /// With the real Claude Code, in an empty folder. Everything else here pretends.
 #[test]
 #[ignore = "uses the Claude account of this computer: cargo test -- --ignored"]

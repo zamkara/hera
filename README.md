@@ -25,6 +25,8 @@ Hera is the terminal: it starts your agent, draws its screen and sends it to you
 - **codex, opencode, agy, gemini, copilot, cursor-agent, qwen, amp, aider, goose, crush and more** run in Hera's own terminals. You get the screen when it comes to rest, with buttons for keys.
 - **Claude Code** is also spoken to directly with `/new` and `/resume`: answers as formatted text, Allow and Deny buttons for permissions, and its questions as buttons.
 
+Name more agents in `~/.config/hera/agents`, one program name in a line.
+
 ## Agents that work together
 
 Like panes in a terminal multiplexer, an agent in one topic can reach an agent in another. It runs these itself, so tell it to run `hera help`:
@@ -51,10 +53,20 @@ Nothing shows up on your desktop: the terminals live inside Hera, and every proj
 | `/screen` | see the screen of the agent |
 | `/up` | what stood above it |
 | `/key esc` | press keys, such as `esc`, `enter`, `ctrl+c` |
+| `/get notes.md` | get a file of the project |
+| `/folder my-app` | make a new project folder |
+| `/model`, `/effort` | of the Claude session in this topic, with buttons or as `/model opus` |
+| `/mode` | its permission mode: `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` |
+| `/update` | install the newest release and restart |
+| `/version` | which version runs |
 | `/list` | sessions, also those open in a terminal |
 | `/stop` | stop what runs in this topic |
 
-You can also create a topic yourself, write a message and pick its folder for Claude. Claude sessions take text and pictures, other agents take text.
+You can also create a topic yourself, write a message and pick its folder for Claude. Send a photo or a file and the agent gets it: it is put in `.hera-inbox` inside the project. An agent that ended, or stopped because of a restart, is started again with a button, with its last conversation where the agent supports that.
+
+A permission request also has **Always allow** when Claude Code proposes a rule for it; the rule is shown before you press. In the topic of a terminal agent, `/model` and `/effort` are typed into the agent and `/mode` presses shift+tab. With `bypassPermissions` nothing is asked at all.
+
+Permission requests, choice lists, old screens and passing notices are deleted once they are of no use.
 
 ## What is guarded
 

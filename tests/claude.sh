@@ -11,6 +11,7 @@ while read -r line; do
     *'"user"'*) echo '{"type":"system","subtype":"init","session_id":"s-1"}' ;;
   esac
   case "$line" in
+    *'edit it'*) echo '{"type":"control_request","request_id":"r-3","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"ls:*"}],"behavior":"allow","destination":"localSettings"}]}}'; continue ;;
     *'run it'*) echo '{"type":"control_request","request_id":"r-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -r pear"}}}'; continue ;;
     *'ask me'*) echo '{"type":"control_request","request_id":"r-2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Fruit?","options":[{"label":"Apple","description":"red"},{"label":"Mango","description":"sweet"}]},{"question":"How many?","options":[{"label":"One","description":"1"}]}]}}}'; continue ;;
     *'stay busy'*) sleep 60 & echo $! > "$here/child"; wait ;;
