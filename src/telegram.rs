@@ -185,6 +185,17 @@ impl Telegram {
         Ok(self.call::<Message>("sendMessage", &with_topic(body, topic))?.message_id)
     }
 
+    /// The screen of an agent, as it is. Of a long one the end is what matters.
+    pub fn screen(&self, chat: i64, topic: i64, text: &str, buttons: Option<Value>) -> Result<i64> {
+        let skip = text.chars().count().saturating_sub(PLAIN);
+        let text: String = text.chars().skip(skip).collect();
+        let mut body = json!({ "chat_id": chat, "text": text, "entities": [{ "type": "pre", "offset": 0, "length": text.encode_utf16().count() }] });
+        if let Some(rows) = buttons {
+            body["reply_markup"] = json!({ "inline_keyboard": rows });
+        }
+        Ok(self.call::<Message>("sendMessage", &with_topic(body, topic))?.message_id)
+    }
+
     /// What Claude writes is Markdown. When Telegram cannot read it, the words still arrive.
     pub fn write(&self, chat: i64, topic: i64, markdown: &str) -> Result<()> {
         for part in parts(markdown, RICH) {

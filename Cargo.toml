@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 repository = "https://github.com/zamkara/hera"
-description = "Claude Code sessions in Telegram: one topic, one session"
+description = "Coding agents from Telegram: one topic, one session"
 
 [dependencies]
 base64 = "0.23"

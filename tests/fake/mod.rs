@@ -53,6 +53,7 @@ impl Fake {
             conversations: at.join("conversations"),
             services: at.join("services"),
             claude: claude.into(),
+            herdr: at.join("herdr"),
             server,
         };
         Ok(Self { desk, files, home })
@@ -64,6 +65,8 @@ impl Fake {
         fake.files.claude = fake.home.path().join("claude");
         // A link, not a copy: a file that was just written may still be "busy" when it is run.
         symlink(Path::new("tests/claude.sh").canonicalize()?, &fake.files.claude)?;
+        symlink(Path::new("tests/herdr.sh").canonicalize()?, &fake.files.herdr)?;
+        fs::write(fake.home.path().join("agents"), r#"{"result":{"agents":[]}}"#)?;
         fake.start()?;
         Ok(fake)
     }

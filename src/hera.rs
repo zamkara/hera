@@ -3,7 +3,8 @@
 use crate::{
     Result,
     claude::{Claude, Said},
-    files::{Files, Memory, Topic, write},
+    files::{Files, Memory, Topic, Watched, write},
+    herdr::{self, Agent},
     places::Earlier,
     telegram::{Message, Press, Telegram, Update, short},
     unique, words,
@@ -35,6 +36,8 @@ pub enum Event {
     Update(Box<Update>, Sender<()>),
     /// From the session with this number in this topic.
     Said(i64, u64, Said),
+    /// An agent was started for the topic that asked, with what went wrong if anything did.
+    Started(i64, PathBuf, Watched, Option<String>),
     Tick,
 }
 
@@ -59,6 +62,12 @@ enum About {
     /// With what was written before there was a folder.
     Folder(Vec<Value>),
     Session(Vec<Earlier>),
+    Agent(Vec<Agent>),
+    /// Keys for an agent that waits, good only while it waits for the same thing.
+    Keys {
+        pane: String,
+        seen: u64,
+    },
     Permission {
         request: String,
         input: Value,
@@ -125,6 +134,7 @@ impl Hera {
         let (topic, done) = match event {
             Event::Tick => return self.tick(),
             Event::Said(topic, number, said) => (topic, self.heard(topic, number, said)),
+            Event::Started(from, cwd, watched, wrong) => (from, self.started(from, &cwd, watched, wrong)),
             Event::Update(update, done) => {
                 _done = done;
                 // Noted before it is done: after a crash a message is missed, never done twice.
@@ -180,6 +190,9 @@ impl Hera {
                 eprintln!("{error}");
             }
         }
+        if let Err(error) = self.watch() {
+            eprintln!("{error}");
+        }
         Ok(())
     }
 
@@ -199,6 +212,11 @@ impl Hera {
                 "/list" => return self.list(topic),
                 "/resume" => return self.resume(topic),
                 "/stop" => return self.stop(topic),
+                "/agents" => return self.agents(topic),
+                "/agent" => return self.new_agent(topic, rest.trim()),
+                "/screen" => return self.show(topic),
+                "/key" => return self.key(topic, rest.trim()),
+                "/close" => return self.close(topic),
                 _ => {}
             }
             if text.is_empty() {
@@ -208,6 +226,12 @@ impl Hera {
                 let choice = self.choices.remove(asked);
                 return self.answer(choice, text.into());
             }
+        }
+        if let Some(watched) = self.memory.agents.get(&topic) {
+            return match picture {
+                Some(_) => self.tell(topic, words::NO_PICTURES_HERE),
+                None => self.prompt(topic, &watched.pane.clone(), text),
+            };
         }
         let content = match picture {
             None => text.into(),
@@ -292,6 +316,10 @@ impl Hera {
     }
 
     fn stop(&mut self, topic: i64) -> Result<()> {
+        if self.memory.agents.remove(&topic).is_some() {
+            self.remember()?;
+            return self.tell(topic, words::DETACHED);
+        }
         if self.sessions.remove(&topic).is_none() {
             return self.tell(topic, words::NOTHING_TO_STOP);
         }
@@ -319,6 +347,153 @@ impl Hera {
         self.memory.topics.insert(topic, about);
         self.remember()?;
         self.tell(topic, &hello)
+    }
+
+    // Agents in herdr.
+
+    fn agents(&mut self, topic: i64) -> Result<()> {
+        let agents = self.files.agents()?;
+        if agents.is_empty() {
+            return self.tell(topic, words::NO_AGENTS);
+        }
+        let labels = agents.iter().map(|it| format!("{} · {}", name_of(it), it.agent_status)).collect();
+        self.pick(topic, words::PICK_AGENT, labels, About::Agent(agents), 0)
+    }
+
+    /// A topic of its own that shows this agent. One that shows it already is used again.
+    fn attach(&mut self, from: i64, agent: &Agent) -> Result<()> {
+        if let Some((&topic, _)) = self.memory.agents.iter().find(|(_, it)| it.pane == agent.pane_id) {
+            return self.tell(from, &words::open_topic(&self.link(topic)));
+        }
+        let name = name_of(agent);
+        let topic = self.telegram.create_topic(self.owner, &name)?;
+        let kind = agent.agent.clone().unwrap_or_default();
+        // Not yet told anything: what it shows now follows at the next look.
+        self.memory.agents.insert(topic, Watched { pane: agent.pane_id.clone(), kind, seen: u64::MAX, mine: false });
+        self.remember()?;
+        self.tell(topic, &words::watching(&name))?;
+        self.tell(from, &words::open_topic(&self.link(topic)))
+    }
+
+    fn new_agent(&mut self, from: i64, rest: &str) -> Result<()> {
+        let Some((kind, folder)) = rest.split_once(char::is_whitespace) else { return self.tell(from, words::AGENT_USAGE) };
+        if !herdr::KINDS.contains(&kind) {
+            return self.tell(from, &words::no_kind(kind));
+        }
+        let Some(cwd) = self.files.folder(folder.trim()) else { return self.tell(from, &words::no_folder(folder.trim())) };
+        let pane = self.files.new_pane(&cwd, &format!("{kind} {}", self.files.short(&cwd)))?;
+        let name = format!("hera-{:08x}", getrandom::u32()?);
+        self.tell(from, words::STARTING)?;
+        let (program, events, kind) = (self.files.herdr.clone(), self.events.clone(), kind.to_owned());
+        thread::spawn(move || {
+            let wrong = herdr::start(&program, &name, &kind, &pane).err().map(|it| it.to_string());
+            let _ = events.send(Event::Started(from, cwd, Watched { pane, kind, seen: u64::MAX, mine: true }, wrong));
+        });
+        Ok(())
+    }
+
+    /// Also shown when it could not start: it may be waiting at a question of its own, and that is on its screen.
+    fn started(&mut self, from: i64, cwd: &std::path::Path, watched: Watched, wrong: Option<String>) -> Result<()> {
+        let name = format!("{} · {}", watched.kind, self.files.short(cwd));
+        // Nothing runs there: no topic for it, and the empty pane goes again.
+        if let Some(why) = &wrong
+            && !self.files.agents()?.iter().any(|it| it.pane_id == watched.pane)
+        {
+            self.files.close_pane(&watched.pane)?;
+            return self.tell(from, &words::failed(why));
+        }
+        let topic = self.telegram.create_topic(self.owner, &name)?;
+        self.memory.agents.insert(topic, watched);
+        self.remember()?;
+        self.tell(topic, &words::watching(&name))?;
+        if let Some(wrong) = wrong {
+            self.tell(topic, &words::failed(&wrong))?;
+        }
+        self.tell(from, &words::open_topic(&self.link(topic)))
+    }
+
+    /// The agent of this topic, if its pane still holds the same one.
+    fn agent(&self, topic: i64) -> Result<Option<Agent>> {
+        let Some(watched) = self.memory.agents.get(&topic) else { return Ok(None) };
+        Ok(self.files.agents()?.into_iter().find(|it| it.pane_id == watched.pane && it.agent.as_deref() == Some(&watched.kind)))
+    }
+
+    fn prompt(&mut self, topic: i64, pane: &str, text: &str) -> Result<()> {
+        match self.agent(topic)? {
+            None => self.tell(topic, words::AGENT_GONE),
+            Some(agent) if agent.agent_status == "blocked" => self.tell(topic, words::AGENT_WAITS),
+            Some(_) => self.files.prompt(pane, text),
+        }
+    }
+
+    fn key(&mut self, topic: i64, keys: &str) -> Result<()> {
+        let Some(agent) = self.agent(topic)? else { return self.tell(topic, words::NOT_AN_AGENT) };
+        let keys: Vec<_> = keys.split_whitespace().filter(|it| !it.starts_with('-')).collect();
+        if keys.is_empty() {
+            return self.show(topic);
+        }
+        self.files.keys(&agent.pane_id, &keys)
+    }
+
+    fn show(&mut self, topic: i64) -> Result<()> {
+        let Some(agent) = self.agent(topic)? else { return self.tell(topic, words::NOT_AN_AGENT) };
+        self.screen(topic, &agent)
+    }
+
+    /// The screen, and under it the keys when the agent waits for an answer.
+    fn screen(&mut self, topic: i64, agent: &Agent) -> Result<()> {
+        let text = self.files.screen(&agent.pane_id)?;
+        let text = if text.is_empty() { words::EMPTY_SCREEN.to_owned() } else { text };
+        if agent.agent_status != "blocked" {
+            return self.telegram.screen(self.owner, topic, &text, None).map(drop);
+        }
+        let name = unique()?;
+        let keys = |row: &[&str], from: usize| -> Value {
+            row.iter().enumerate().map(|(index, key)| json!({ "text": key, "callback_data": format!("{name}:{}", from + index) })).collect()
+        };
+        let rows = json!([keys(&KEYS[..3], 0), keys(&KEYS[3..], 3)]);
+        let message = self.telegram.screen(self.owner, topic, &text, Some(rows))?;
+        let labels = KEYS.iter().map(|it| (*it).to_owned()).collect();
+        let about = About::Keys { pane: agent.pane_id.clone(), seen: agent.state_change_seq };
+        self.choices.push(Choice { name, topic, message, text, labels, about });
+        Ok(())
+    }
+
+    fn close(&mut self, topic: i64) -> Result<()> {
+        let Some(watched) = self.memory.agents.get(&topic).cloned() else { return self.tell(topic, words::NOT_AN_AGENT) };
+        if !watched.mine {
+            return self.tell(topic, words::NOT_MINE);
+        }
+        self.files.close_pane(&watched.pane)?;
+        self.memory.agents.remove(&topic);
+        self.remember()?;
+        self.tell(topic, words::CLOSED)
+    }
+
+    /// Says what changed in the agents that are shown.
+    fn watch(&mut self) -> Result<()> {
+        if self.memory.agents.is_empty() {
+            return Ok(());
+        }
+        let agents = self.files.agents()?;
+        for (topic, watched) in self.memory.agents.clone() {
+            let Some(agent) = agents.iter().find(|it| it.pane_id == watched.pane && it.agent.as_deref() == Some(&watched.kind)) else {
+                self.memory.agents.remove(&topic);
+                self.remember()?;
+                self.tell(topic, words::AGENT_GONE)?;
+                continue;
+            };
+            if agent.agent_status == "working" {
+                self.telegram.typing(self.owner, topic)?;
+            } else if agent.state_change_seq != watched.seen {
+                self.screen(topic, agent)?;
+                if let Some(it) = self.memory.agents.get_mut(&topic) {
+                    it.seen = agent.state_change_seq;
+                }
+                self.remember()?;
+            }
+        }
+        Ok(())
     }
 
     // Buttons.
@@ -399,6 +574,22 @@ impl Hera {
                     choice.topic
                 };
                 first.iter().try_for_each(|content| self.say(topic, content))
+            }
+            About::Agent(agents) => {
+                self.telegram.settle(self.owner, choice.message, &label)?;
+                self.attach(choice.topic, &agents[index])
+            }
+            About::Keys { ref pane, seen } => {
+                // It may wait for something else by now, which the owner has not seen.
+                let same =
+                    self.agent(choice.topic)?.is_some_and(|it| it.pane_id == *pane && it.state_change_seq == seen && it.agent_status == "blocked");
+                if !same {
+                    return self.tell(choice.topic, words::OLD);
+                }
+                self.files.keys(pane, &[&label])?;
+                // The buttons stay: a choice can take several keys.
+                self.choices.push(choice);
+                Ok(())
             }
             About::Session(mut earlier) => {
                 self.telegram.settle(self.owner, choice.message, &label)?;
@@ -555,6 +746,15 @@ impl Hera {
         }
         self.sessions.get_mut(&choice.topic).ok_or(words::GONE)?.claude.allow(&request, &input)
     }
+}
+
+/// What an agent that waits can be answered with.
+const KEYS: [&str; 6] = ["1", "2", "3", "up", "down", "enter"];
+
+fn name_of(agent: &Agent) -> String {
+    let kind = agent.agent.as_deref().unwrap_or("agent");
+    let folder = agent.cwd.as_deref().and_then(|it| std::path::Path::new(it).file_name()).and_then(|it| it.to_str()).unwrap_or_default();
+    format!("{} · {kind} · {folder}", agent.name.as_deref().unwrap_or(&agent.pane_id))
 }
 
 /// What Claude hears. It is the only thing here that is not for the owner.

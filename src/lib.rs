@@ -2,6 +2,7 @@
 pub mod claude;
 pub mod files;
 pub mod hera;
+pub mod herdr;
 pub mod places;
 pub mod setup;
 pub mod telegram;

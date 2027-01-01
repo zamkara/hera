@@ -44,7 +44,7 @@ fn only_folders_inside_projects_can_be_opened() -> Result<()> {
         assert_eq!(fake.files.folder(name), None, "{name}");
     }
     fake.writes(0, "/new ../secret");
-    fake.sent("Tidak ada folder");
+    fake.sent("There is no folder");
     assert!(fake.files.memory()?.topics.is_empty());
     Ok(())
 }
@@ -211,6 +211,75 @@ fn stopping_also_stops_what_was_started() -> Result<()> {
     fake.sent(words::STOPPED);
     sleep(A_MOMENT);
     assert!(!child.exists());
+    Ok(())
+}
+
+/// An agent in the pretended herdr.
+fn agent(fake: &Fake, status: &str, seq: u64) -> Result<()> {
+    let agent = json!({ "pane_id": "w1:p1", "agent": "codex", "name": "helper", "cwd": "/x/pear", "agent_status": status, "state_change_seq": seq });
+    Ok(fs::write(fake.home.path().join("agents"), json!({ "result": { "agents": [agent] } }).to_string())?)
+}
+
+fn herdr_was_told(fake: &Fake) -> String {
+    fs::read_to_string(fake.home.path().join("herdr-told")).unwrap_or_default()
+}
+
+const LOOK: Duration = Duration::from_secs(12);
+
+#[test]
+fn an_agent_of_herdr_is_shown_and_answered() -> Result<()> {
+    let fake = Fake::pretended()?;
+    agent(&fake, "idle", 1)?;
+    fake.writes(0, "/agents");
+    fake.presses_as(OWNER, 0, &button(&fake.sent(words::PICK_AGENT), "helper"));
+    let topic = fake.sent("Showing")["message_thread_id"].as_i64().expect("a topic");
+    fake.sent_within("the screen", LOOK);
+    fake.writes(topic, "--help me");
+    sleep(A_MOMENT);
+    assert!(herdr_was_told(&fake).contains("agent prompt w1:p1  --help me"));
+
+    fake.forget();
+    agent(&fake, "blocked", 2)?;
+    let two = button(&fake.sent_within("callback_data", LOOK), "2");
+    fake.writes(topic, "yes please");
+    fake.sent(words::AGENT_WAITS);
+    fake.presses_as(OWNER, topic, &two);
+    sleep(A_MOMENT);
+    assert!(herdr_was_told(&fake).contains("agent send-keys w1:p1 2"));
+
+    // It waits for something else now: the old button must not answer it.
+    agent(&fake, "blocked", 3)?;
+    fake.forget();
+    fake.presses_as(OWNER, topic, &two);
+    fake.sent(words::OLD);
+    assert_eq!(herdr_was_told(&fake).matches("send-keys").count(), 1);
+
+    // It was not opened by Hera, so it is not closed by Hera.
+    fake.writes(topic, "/close");
+    fake.sent(words::NOT_MINE);
+    assert!(!herdr_was_told(&fake).contains("pane close"));
+    Ok(())
+}
+
+#[test]
+fn a_new_agent_is_started_in_a_pane_of_its_own_and_can_be_closed() -> Result<()> {
+    let fake = Fake::pretended()?;
+    agent(&fake, "working", 1)?;
+    fake.writes(0, "/agent nonsense pear");
+    fake.sent("does not know");
+    fake.writes(0, "/agent codex ../secret");
+    fake.sent("There is no folder");
+    fake.writes(0, "/agent codex pear");
+    let topic = fake.sent("Showing")["message_thread_id"].as_i64().expect("a topic");
+    let told = herdr_was_told(&fake);
+    assert!(told.contains("--no-focus") && told.contains("--kind codex --pane w1:p1"));
+    // The first time the shell was not ready.
+    sleep(Duration::from_secs(2));
+    assert_eq!(herdr_was_told(&fake).matches("agent start").count(), 2);
+    fake.writes(topic, "/close");
+    fake.sent(words::CLOSED);
+    assert!(herdr_was_told(&fake).contains("pane close w1:p1"));
+    assert!(fake.files.memory()?.agents.is_empty());
     Ok(())
 }
 
