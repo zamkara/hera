@@ -96,6 +96,25 @@ pub fn asks(screen: &str) -> bool {
     screen.lines().any(choice) || DIALOG.iter().any(|it| low.contains(it))
 }
 
+/// Whether an agent says that nobody is logged in.
+pub fn needs_login(screen: &str) -> bool {
+    const SAYS: [&str; 11] = [
+        "not logged in",
+        "run /login",
+        "login required",
+        "log in to continue",
+        "sign in to continue",
+        "please log in",
+        "please login",
+        "please sign in",
+        "authentication required",
+        "press any key to log in",
+        "sign in with",
+    ];
+    let screen = screen.to_lowercase();
+    SAYS.iter().any(|it| screen.contains(it))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{asks, tidy};

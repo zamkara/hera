@@ -1,6 +1,6 @@
 //! Everything Hera says herself.
-pub const HELP: &str = "One topic, one agent.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent, in a terminal of Hera (codex, opencode, agy and more):\n/agent: pick the agent and the folder\n/agent codex my-app: start it at once\n/screen: see its screen\n/up: what stood above\n/key esc: press keys\n\nFiles:\nsend a photo or file to hand it to the agent\n/get notes.md: send me a file of the project\n/folder my-app: make a new project folder\n\n/list: sessions\n/stop: stop what runs in this topic\n/model, /effort, /mode: of a Claude session\n/update: install the newest Hera";
-pub const COMMANDS: [(&str, &str); 16] = [
+pub const HELP: &str = "One topic, one agent.\n\nClaude Code, with permission buttons:\n/new my-app: new session in ~/Projects/my-app\n/resume: take up an earlier session\n\nAny agent, in a terminal of Hera (codex, opencode, agy and more):\n/agent: pick the agent and the folder\n/agent codex my-app: start it at once\n/screen: see its screen\n/up: what stood above\n/key esc: press keys\n\nFiles:\nsend a photo or file to hand it to the agent\n/get notes.md: send me a file of the project\n/folder my-app: make a new project folder\n\n/list: sessions\n/stop: stop what runs in this topic\n/model, /effort, /mode: of a Claude session\n/login: log an agent in from here\n/update: install the newest Hera";
+pub const COMMANDS: [(&str, &str); 17] = [
     ("new", "New Claude session"),
     ("resume", "Resume a Claude session"),
     ("agent", "Start any agent: codex my-app"),
@@ -13,6 +13,7 @@ pub const COMMANDS: [(&str, &str); 16] = [
     ("model", "Model of this session"),
     ("effort", "Effort of this session"),
     ("mode", "Permission mode"),
+    ("login", "Log an agent in from here"),
     ("stop", "Stop what runs in this topic"),
     ("update", "Install the newest Hera"),
     ("version", "Which version runs"),
@@ -133,4 +134,12 @@ pub fn ready(name: &str) -> String {
 }
 pub fn started(name: &str) -> String {
     format!("{name} is starting. Write here to send it a message.")
+}
+pub const LOG_IN: &str = "Log in";
+pub const LOGIN_HOW: &str = "Open the link on your phone. Write the code here if it asks for one. If the browser ends at a localhost address that does not open, send me that address. /stop ends the login.";
+pub const LOGIN_ENDED: &str = "The login has ended.";
+pub const LOGIN_STOPPED: &str = "Login stopped.";
+pub const PASSED_ON: &str = "Passed on to the agent.";
+pub fn not_logged_in(kind: &str) -> String {
+    format!("{kind} is not logged in.")
 }

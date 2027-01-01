@@ -41,7 +41,7 @@ impl Hera {
     }
 
     /// The folder the agent of a topic works in.
-    fn folder_of(&self, topic: i64) -> Option<PathBuf> {
+    pub(super) fn folder_of(&self, topic: i64) -> Option<PathBuf> {
         let cwd = self.memory.started.get(&topic).map(|it| &it.cwd).or_else(|| self.memory.topics.get(&topic).map(|it| &it.cwd))?;
         self.files.still_inside(cwd).then(|| cwd.clone())
     }
